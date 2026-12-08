@@ -347,11 +347,11 @@ t_mutation_without_the_space_check_fails() {
     "$PY" - "$TEST_TMPDIR/mut/quarterdeck/doecheck.py" <<'EOF'
 import sys
 p = sys.argv[1]
-s = open(p).read()
+s = open(p, encoding="utf-8").read()
 cut = "    if avail >= gap:\n"
 if cut not in s:
     sys.exit("the mutation no longer applies to doecheck.py")
-open(p, "w").write(s.replace(cut, "    if True:\n"))
+open(p, "w", encoding="utf-8").write(s.replace(cut, "    if True:\n"))
 EOF
     export FAKE_DF_AVAIL_KIB=1048576
     QD_DIR="$TEST_TMPDIR/mut" check

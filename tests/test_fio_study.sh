@@ -208,7 +208,7 @@ t_the_runbook() {
     unset QD_STORE
     "$PY" - "$QD_DIR/docs/fio-study.md" > runbook.txt <<'PYEOF'
 import sys
-text = open(sys.argv[1]).read().split("\n## The first real run\n", 1)[1]
+text = open(sys.argv[1], encoding="utf-8").read().split("\n## The first real run\n", 1)[1]
 block = text.split("```bash\n", 1)[1].split("```", 1)[0]
 for ln in block.splitlines():
     cmd = ln.split("  #", 1)[0].strip()
