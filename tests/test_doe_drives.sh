@@ -24,6 +24,9 @@ use_fixtures
 
 flat() { tr '\n' ' ' < "$1" | tr -s ' '; }
 
+# the store's commits: none before anything is filed
+commits() { git -C "$QD_STORE" rev-list --count HEAD 2>/dev/null || echo 0; }
+
 drive_fio() {
     cat > "$FAKE_BIN/fio" <<'EOF'
 #!/usr/bin/env python3
@@ -282,6 +285,14 @@ assert c["metadata"]["qd_group"] == {"per": "model", "group": "ST4000"}, c["meta
 assert c["metadata"]["qd_drives"] == "each", c["metadata"]
 PYEOF
     : > "$FAKE_BIN/fio-log"
+    # a dry run first (QD-078): the group's drives counted, nothing run
+    # or filed
+    before="$(commits)"
+    qdf doe run "$f.json" --like fio-drives-screen --dry-run > dry.out
+    assert_contains "$(flat dry.out)" "like fio-drives-screen: on its 2 hosts h1, h2, 2 drives (model ST4000), with its command"
+    assert_eq "$(tail -n 1 dry.out)" "qd doe $f -- dry run: 16 of 16 points would be measured, in 16 runs; nothing ran, and nothing was filed"
+    assert_eq "$(commits)" "$before"
+    [ ! -s "$FAKE_BIN/fio-log" ] || fail "a dry run ran fio"
     qdf doe run "$f.json" --like fio-drives-screen -q > like.out
     assert_contains "$(flat like.out)" "like fio-drives-screen: on its 2 hosts h1, h2, 2 drives (model ST4000), with its command"
     # only the ST4000s ran, every one of them
@@ -299,6 +310,37 @@ PYEOF
     for d in h1\ /srv/nvme0 h1\ /srv/sata0 h2\ /srv/nvme0 h2\ /srv/sata0; do
         [ "$(grep -c "^$d" "$FAKE_BIN/fio-log")" -gt 0 ] || fail "no runs on $d"
     done
+}
+
+# a dry run on drives files nothing (QD-078): a run per drive slot
+# counted, nothing run, no design; so the first real run may measure the
+# drives another way than the dry run did, and is filed as it ran
+t_a_dry_run_files_nothing() {
+    stand_in_doe
+    fleet
+    qd doe init fio-drives > /dev/null
+    before="$(commits)"
+    qdf_rc doe run fio-drives-screen.json -s hosts.txt --dry-run > out 2> err
+    assert_status "$QD_RC" 0
+    # every host's every drive, at every point: 2 x 2 x 8 commands
+    assert_eq "$(grep -c -- '--filename=/srv/sata0/qd-fio.dat' out)" "16"
+    assert_eq "$(grep -c -- '--filename=/srv/nvme0/qd-fio.dat' out)" "16"
+    assert_eq "$(tail -n 1 out)" "qd doe fio-drives-screen -- dry run: 8 of 8 points would be measured, in 16 runs; nothing ran, and nothing was filed"
+    qdf_rc doe run fio-drives-screen.json -s hosts.txt --dry-run --drives-together > out 2> err
+    assert_status "$QD_RC" 0
+    assert_eq "$(tail -n 1 out)" "qd doe fio-drives-screen -- dry run: 8 of 8 points would be measured, in 8 runs; nothing ran, and nothing was filed"
+    assert_eq "$(commits)" "$before"
+    [ ! -s "$FAKE_BIN/fio-log" ] || fail "a dry run ran fio"
+    qd_rc doe status fio-drives-screen 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "it has not been run there"
+    # the dry run was --drives-together; the real run, one at a time, is
+    # not refused, and the design keeps the way it really ran
+    qdf_rc doe run fio-drives-screen.json -s hosts.txt -q > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "8 of 8 points measured"
+    assert_contains "$(qd doe status fio-drives-screen)" "drives   4 drives, one at a time on each host"
+    assert_eq "$(wc -l < "$FAKE_BIN/fio-log" | tr -d ' ')" "32"
 }
 
 t_refusals() {
@@ -490,6 +532,7 @@ run_test "--drives-together: a host's drives at once"    t_drives_together_a_hos
 run_test "a design keeps how it ran its drives"          t_a_design_keeps_how_it_ran_its_drives
 run_test "a drive slot that failed runs again"           t_a_failed_slot_runs_again
 run_test "--like reuses every host and drive"            t_like_reuses_every_host_and_drive
+run_test "a dry run on drives files nothing (QD-078)"    t_a_dry_run_files_nothing
 run_test "refusals"                                      t_refusals
 run_test "the surface and optimize, per model"           t_the_surface_and_optimize_per_model
 run_test "optimize counts each drive slot's run"         t_optimize_counts_each_drive_slot

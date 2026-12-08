@@ -6391,17 +6391,23 @@ def doe_run(args, st, doemod):
                                  "doe run")
             else:
                 check_danger(command, args.yes, "doe run")
-    if new:
+    if new and not args.dry_run:
         if per_drive:
             meta = cfg.setdefault("metadata", {})
             if isinstance(meta, dict):
                 meta["qd_drives"] = mode
         # filed only now, every check passed: a run refused before here
-        # leaves no design behind tied to the command it refused
+        # leaves no design behind tied to the command it refused.  Nor
+        # does a dry run (QD-078): it runs nothing, so the config can
+        # still change -- the file on the drive, the command -- before
+        # the first real run
         doemod.file_design(st, prov, name, template, seed, args.blocks_by,
                            cfg, matrix)
         st.reset()
         done = doemod.point_runs(st, name)
+    # a dry run's count: the points that would be measured, and the runs
+    # that would measure them (a point is a run per drive slot on drives)
+    dry_points, dry_runs = set(), 0
     for rid, blk, levels in pts:
         hosts = blocks[blk] if blocks else hs
         command = doemod.substitute(template, levels, fixed)
@@ -6423,6 +6429,9 @@ def doe_run(args, st, doemod):
                             extra=extra, per_drive=per_drive,
                             together=together)
             if job is None:
+                # --dry-run: the command was printed, nothing ran
+                dry_points.add(rid)
+                dry_runs += 1
                 continue
             ran += 1
             worst = max(worst, job.rc)
@@ -6449,6 +6458,16 @@ def doe_run(args, st, doemod):
                  "their" if len(gone) > 1 else "its"))
     measured = sum(1 for rs in doemod.point_runs(st, name).values()
                    if doemod.answered(rs))
+    if args.dry_run:
+        # the last line says it was a dry run, and what a real one would
+        # measure: never "nothing left to run" while points are left
+        out("%s doe %s -- dry run: %s; nothing ran, and nothing was filed" % (
+            PROG, name, ("%d of %s would be measured, in %s" % (
+                len(dry_points), plural(len(pts), "point"),
+                plural(dry_runs, "run"))) if dry_points else
+            ("nothing left to run, %d of %s measured (--redo runs them "
+             "again)" % (measured, plural(len(pts), "point")))))
+        return worst
     out("%s doe %s -- %d of %s measured%s" % (
         PROG, name, measured, plural(len(pts), "point"),
         "" if ran else " (nothing left to run: --redo runs them again)"))

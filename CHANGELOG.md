@@ -5,6 +5,59 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.52.2 — 2026-12-08
+
+`qd doe run --dry-run` changes nothing (QD-078, found on the way to the
+first real fio run, QD-077). Patch: a fix.
+
+### Fixed
+- **A dry run no longer files the design.** It did, before its first
+  point, so after `qd doe init fio`, a dry run to check the commands and
+  then the file set to the drive under test, the next run was refused as
+  if the design had been run with the old file ("the design fio-screen was
+  run with other fixed factors"), though nothing had run. Now a dry run
+  makes no commit in the store, a design is filed only when it first runs,
+  and the config's fixed factors and command can change until then. The
+  same holds with `--like` and on drives (`drives=`, `{drive}`, either
+  way of measuring them). `qd doe optimize` has no dry run (it refuses
+  `--dry-run`), so it is unchanged.
+- **A dry run still makes every check a real run makes**: the typo guard,
+  and, for a design already run, a changed command, other fixed factors or
+  another `--blocks-by` are refused, as before.
+- **A dry run's last line says it was one**, and what a real run would
+  measure: `qd doe fio-screen -- dry run: 8 of 8 points would be
+  measured, in 8 runs; nothing ran, and nothing was filed` (on drives,
+  a run per drive slot). It said "0 of 8 points measured (nothing left to
+  run: --redo runs them again)", wrong on both counts. When every point
+  is measured it says so: `dry run: nothing left to run, 8 of 8 points
+  measured (--redo runs them again)`.
+- **A design that is not in the store says it has not been run there**
+  (`qd doe status`, `analyze` and the rest): `no design 'fio-screen' in
+  the store ...: it has not been run there (a design is filed when it
+  first runs; --dry-run files none)`.
+
+### Docs
+- `docs/larger-jobs.md`, "Designed experiments": `--dry-run` as the way
+  to check a design's commands before its first run, and what it does
+  and does not change; the fio screen's steps there and in
+  `docs/fio-study.md` show it before the first run.
+
+### Tests
+- `tests/test_doe.sh`: a dry run files nothing (the store's commits, `doe
+  status`), the file and the command changed after it are not refused,
+  the first real run files the design as before, and the dry run's last
+  line with points left, none left and `--redo`; a dry run of a design
+  already run makes every check (another command, other fixed factors,
+  `--blocks-by`) and counts only the points left.
+- `tests/test_doe_next.sh`: `--like --dry-run` files nothing, and the run
+  after it joins the screen's study.
+- `tests/test_doe_drives.sh`: a dry run on drives counts a run per drive
+  slot (16) or per point with `--drives-together` (8), runs no fio and
+  files nothing, and the real run after it measures the drives its own
+  way; `--like` on drives too.
+- `tests/test_doe_optimize.sh` filed two designs with `--dry-run` to have
+  them in the store unrun; it files them directly now (`file_only`).
+
 ## 0.52.1 — 2026-11-23
 
 CI runs less on every push (QD-076, the owner's "shorten the amount of

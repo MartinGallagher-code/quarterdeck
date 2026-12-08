@@ -268,6 +268,17 @@ command or other fixed factors is refused: `--name` a new one. A point
 whose every run failed on every host has measured nothing, and `qd doe
 run` runs it again; `--redo` runs every point again.
 
+**Checking a design before its first run: `--dry-run`.** `qd doe run
+CONFIG -s hosts.txt --dry-run` prints every point's command as it would
+go to each host (with `{drive}`, each drive's), makes every check a real
+run makes, and changes nothing: no point runs and no design is filed.
+Its last line says how many points, in how many runs, a real run would
+measure. A design is filed only when it first runs, so after a dry run
+the config can still change -- the file it holds fixed, its command --
+and the next run, dry or real, takes it as it now is. Once a design has
+run, a dry run of it shows the points left to measure, and is refused
+just as a real run is if the command or the fixed factors have changed.
+
 **Seeing the effects.** `--report` lets doe make its plots (Pareto, main
 effects, half-normal, response surfaces where it fits one) and its HTML
 report, and keeps them with the results and config that made them: in
@@ -295,6 +306,7 @@ qd doe init fio                              # writes fio-screen.json
 $EDITOR fio-screen.json                      # fixed_factors.filename: a file on the drive
 qd doe plan fio-screen.json                  # the 8 points doe lays out
 echo db07 > host.txt                         # one host
+qd doe run fio-screen.json -s host.txt --dry-run   # each point's fio command; runs and files nothing
 qd doe run fio-screen.json -s host.txt       # about 10 minutes: 8 x (60 s + 10 s ramp)
 qd doe analyze fio-screen                    # what moves each response
 ```

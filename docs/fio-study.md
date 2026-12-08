@@ -57,13 +57,16 @@ numbers are noisier; what to read in them is the same.
 qd doe init fio                              # writes fio-screen.json
 $EDITOR fio-screen.json                      # fixed_factors.filename: a file on the drive
 echo db07 > host.txt
+qd doe run fio-screen.json -s host.txt --dry-run   # the 8 fio commands; runs and files nothing
 qd doe run fio-screen.json -s host.txt       # 8 points, about 10 minutes
 qd doe analyze fio-screen                    # every response; -c read_iops for one
 ```
 
 `fio-screen.json` is a Plackett-Burman design: seven settings (`bs`,
 `iodepth`, `numjobs`, `rwmixread`, `rw`, `ioengine`, `direct`) at two
-levels each, in eight runs. The levels are a starting proposal; change
+levels each, in eight runs. `--dry-run` shows each point's fio command
+with your file in it, and files nothing, so the config can still be
+changed after it. The levels are a starting proposal; change
 them in the file before the first run if your drive calls for others
 ([the screen](larger-jobs.md#a-screen-of-fios-parameters-qd-doe-init-fio)
 gives the reason for each). `qd doe analyze` ranks the settings for each

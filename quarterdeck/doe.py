@@ -250,9 +250,12 @@ def load(st, name):
     rows = [r for r in st._read_own(DESIGNS) if r.get("design") == name]
     if not rows:
         known = sorted(set(r.get("design") for r in st._read_own(DESIGNS)))
-        die("no design %r in the store %s%s" % (
-            name, st.shown(), (" (designs: %s)" % ", ".join(known))
-            if known else ""))
+        # a design is filed when it first runs, never by --dry-run
+        # (QD-078): its absence says it has not been run here
+        die("no design %r in the store %s%s: it has not been run there (a "
+            "design is filed when it first runs; --dry-run files none)" % (
+                name, st.shown(), (" (designs: %s)" % ", ".join(known))
+                if known else ""))
     row = rows[-1]
     try:
         cfg = json.loads(storemod.unescape(row.get("config", "")))
