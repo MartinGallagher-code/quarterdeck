@@ -89,7 +89,7 @@ ramp, then 60 s measured):
 | `qd doe analyze` | seconds | The `big:` factors of each response. Choose the response that matters for the drive's work, and give it to `qd doe next -c`. |
 | `qd doe next` | seconds | The factors it varies, and the file it wrote. A `-bbd.json` file (Box-Behnken, for 3 or 4 factors) has levels between two whole numbers, which `qd doe check` refuses until DOE-005 is released. Either give `--factors` two of them, or set its `settings.operation` to `central_composite` (22 points for 3 factors, about 26 minutes). |
 | the follow-up | 16 × 70 s, about 19 minutes | `16 of 16 points measured`. |
-| `qd doe surface` | seconds | The `so` line: the best point is **inside** the region, or **on its edge** and another round is needed (step 7 does that round itself). |
+| `qd doe surface` | seconds | The `so` line: the best point is **inside** the region, or **on its edge** and another round is needed (`qd doe optimize`, next, does that round itself). |
 | `qd doe optimize` | up to `--budget` runs: 60 × 70 s is 70 minutes. The suite's study used 29 runs, about 34 minutes. | `an optimum found` and the `command` line: the fio command to use. It exits 1 when it stops short, and says why. |
 
 The whole study is about one to two hours on one drive. Every run writes
