@@ -85,6 +85,12 @@ ready for its first real run). Minor: new actions and options.
   suite on provost 2.1.0 with it.
 - docs/larger-jobs.md's fio screen: `--set`, the 16 points, and what the
   second pass gives.
+- **doehelper 0.5.4 is the doe to have** (docs/fio-study.md's "What you
+  need"). It keeps a Box-Behnken's middle levels whole (DOE-005: 16, not
+  16.5, between 1 and 32), so `qd doe next`'s follow-up for 3 or 4
+  factors now passes `qd doe check`. qd still warns of, and `qd doe
+  check` still refuses, a half level from an older doe, and both now say
+  that upgrading doe fixes it.
 
 ### Tests
 - `tests/test_doe_check.sh` (19 cases): a ready host; nothing kept on the
@@ -109,6 +115,14 @@ ready for its first real run). Minor: new actions and options.
   refusals, with nothing written; a failed setting fails in both passes.
 - The suites that run the fio screen count 16 points; `qd doe check`'s
   cases count the commands fio parses once.
+- `tests/test_doe_next.sh`'s case with the real doe holds with doehelper
+  0.5.4, whose Box-Behnken levels are whole and draw no warning, and
+  with an older doe, whose 16.5 does.
+- `tests/run_tests.sh`'s TIMES are measured again, from this pull
+  request's run and main's provost 2.1.0 jobs (which run only after a
+  merge). With the old figures, QD-079's longer suites would have dealt
+  provost 2.1.0's third share about 25.4 of its 25 minutes; these deal
+  its longest about 22.6.
 - The stand-in fio prints a version, and can be told its ioengine is not
   built in or refused by the kernel, or that it has no `--parse-only`;
   its parse refuses an unknown `rw` or ioengine. `stand_in_host_tools`

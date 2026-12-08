@@ -5827,8 +5827,9 @@ def doe_next(args, st, doemod):
              plural(n, "point")))
     for f, v in doemod.between(matrix, varied):
         para("warning", "%s's middle level is %s, and a count takes whole "
-             "numbers: move a level of %s by one in %s so they sum to an "
-             "even number" % (f, v, f, path))
+             "numbers: upgrade doe (doehelper 0.5.4 keeps it whole, "
+             "DOE-005), or move a level of %s by one in %s so they sum to "
+             "an even number" % (f, v, f, path))
     para("levels", "the screen's own range for each varied factor, not "
          "re-centred on its best corner: edit the levels in %s to move the "
          "region, then %s doe plan it" % (path, PROG))

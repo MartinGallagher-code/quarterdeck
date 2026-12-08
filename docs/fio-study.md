@@ -59,8 +59,9 @@ it", and again with every `-s host.txt` left out, "on this machine"), so
 each one is known to parse and to run.
 
 **What you need.** On the machine qd runs on: `pip install --upgrade
-doehelper provost`. `qd doctor` lists them, and doe should be 0.5.2 or
-later (it has the fix for a withheld optimum, DOE-003). On the machine
+doehelper provost`. `qd doctor` lists them, and doe should be 0.5.4 or
+later: it keeps a Box-Behnken's middle levels whole (DOE-005), and has
+the fix for a withheld optimum (DOE-003). On the machine
 with the drive you need fio, and a filesystem on the drive under test
 with room for the file (`size`, 8 GiB; `--set size=4G` in the second
 command for less). `qd doe check` checks the rest.
@@ -103,7 +104,7 @@ ramp, then 60 s measured):
 | `--dry-run` | seconds | Each of the 16 commands has your file in it. |
 | the screen | 16 × 70 s, about 19 minutes, and before the first point fio lays out the 8 GiB file (seconds on an NVMe drive, a minute or two on a disk) | `16 of 16 points measured`. A point that failed is named, and running the same command again measures only it. |
 | `qd doe analyze` | seconds | The `big:` factors of each response, and doe's ANOVA table for each: a factor whose `p-value` is under 0.05 moves the response by more than the drive's own run-to-run noise. Its `Block` row compares the two passes: a small p-value there means the drive changed between them (a write cache filling, or heat), and the screen is worth running again before trusting it. Choose the response that matters for the drive's work, and give it to `qd doe next -c`. |
-| `qd doe next` | seconds | The factors it varies, and the file it wrote. A `-bbd.json` file (Box-Behnken, for 3 or 4 factors) has levels between two whole numbers, which `qd doe check` refuses until DOE-005 is released. Either give `--factors` two of them, or set its `settings.operation` to `central_composite` (22 points for 3 factors, about 26 minutes). |
+| `qd doe next` | seconds | The factors it varies, and the file it wrote: a `-ccd.json` (central composite) for 2 factors, a `-bbd.json` (Box-Behnken) for 3 or 4. With a doe older than 0.5.4 a Box-Behnken puts levels between two whole numbers (16.5), which qd warns of here and `qd doe check` refuses: upgrade doe, or set the file's `settings.operation` to `central_composite`. |
 | the follow-up | 16 × 70 s, about 19 minutes | `16 of 16 points measured`. |
 | `qd doe surface` | seconds | The `so` line: the best point is **inside** the region, or **on its edge** and another round is needed (`qd doe optimize`, next, does that round itself). |
 | `qd doe optimize` | up to `--budget` runs: 60 × 70 s is 70 minutes. The suite's study used 29 runs, about 34 minutes. | `an optimum found` and the `command` line: the fio command to use. It exits 1 when it stops short, and says why. |

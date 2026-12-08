@@ -30,8 +30,9 @@ nothing: the store is not touched.
 fio 3.36's --parse-only takes --numjobs=4.5, --iodepth=16.5 and
 --bs=4.5k without a word, then runs 4 jobs, 16 I/Os and blocks of 4
 *bytes*, while the point is filed at the level given.  So a whole-number
-factor at a level that is not one (doe's Box-Behnken puts 1..32's middle
-at 16.5, DOE-005) is refused here, by qd, not left to fio's parse.
+factor at a level that is not one (doe before 0.5.4 put a Box-Behnken's
+middle of 1..32 at 16.5, DOE-005) is refused here, by qd, not left to
+fio's parse.
 
 The manual: docs/larger-jobs.md: "Designed experiments: qd doe", and the
 first real run of a fio study, docs/fio-study.md: "The first real run".
@@ -76,9 +77,10 @@ FIX = {
     "points": "fix that level (or the command) in the config: it is what "
               "fio refuses",
     "levels": "fio runs a whole number there, not the level the point is "
-              "filed at: use settings.operation central_composite (doe's "
-              "Box-Behnken puts the middle of 1..32 at 16.5, DOE-005), or "
-              "levels whose middle is a whole number (1 and 33)",
+              "filed at: upgrade doe (doehelper 0.5.4 keeps a "
+              "Box-Behnken's middle whole, DOE-005), use "
+              "settings.operation central_composite, or levels whose "
+              "middle is a whole number (1 and 33)",
 }
 
 

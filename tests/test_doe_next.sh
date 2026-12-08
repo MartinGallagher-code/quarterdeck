@@ -30,6 +30,9 @@ screen() {
 # the screen, as the stand-in doe lays it out: on host a, or on a and b
 screened() { stand_in_doe; screen "$@"; }
 
+# qd doe plan's table, its spaces squeezed
+flat_plan() { tr -s ' ' < plan.out; }
+
 # a key of the follow-up config, as JSON
 cfg() { "$PY" -c 'import json,sys; c = json.load(open(sys.argv[1])); exec("print(json.dumps(" + sys.argv[2] + ", sort_keys=True))")' "$1" "$2"; }
 
@@ -224,7 +227,16 @@ t_with_the_real_doe() {
     assert_eq "$(cfg fio-screen-read-iops-ccd.json '[x["name"] for x in c["factors"]]')" '["iodepth", "bs"]'
     qd doe next fio-screen -c read_lat_p99 --factors iodepth,bs,numjobs -o bbd.json > out
     assert_contains "$(cat out)" "box-behnken on 3 factors, 15 points"
-    assert_contains "$(cat out)" "iodepth's middle level is 16.5"
+    # doe 0.5.4 (DOE-005) keeps a whole-number factor whole: Box-Behnken's
+    # middle of 1..32 is 16, and qd has nothing to warn of.  Before it, the
+    # middle was 16.5, and qd said so.  Whichever doe is installed
+    qd doe plan bbd.json > plan.out
+    if grep -qE '(^| )[0-9]+\.5( |$)' plan.out; then
+        assert_contains "$(cat out)" "iodepth's middle level is 16.5"
+    else
+        assert_not_contains "$(cat out)" "middle level is"
+        assert_contains "$(flat_plan)" " 16 "
+    fi
     qdf_rc doe run fio-screen-read-iops-ccd.json --like fio-screen -q > out
     assert_status "$QD_RC" 0
     assert_contains "$(cat out)" "16 of 16 points measured"

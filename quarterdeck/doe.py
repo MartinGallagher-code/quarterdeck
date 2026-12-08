@@ -877,9 +877,9 @@ def follow_up(screen, row, cfg, rname, column, optimize, varied, held,
 
 def between(matrix, varied):
     """[(factor, level)]: a level the design lays out between a factor's
-    two whole-number levels that is not a whole number itself (Box-Behnken
-    puts 1..32's middle at 16.5), which a tool counting jobs or I/Os
-    cannot take."""
+    two whole-number levels that is not a whole number itself (doe
+    before 0.5.4 put a Box-Behnken's middle of 1..32 at 16.5, DOE-005),
+    which a tool counting jobs or I/Os cannot take."""
     out = []
     for f in varied:
         try:

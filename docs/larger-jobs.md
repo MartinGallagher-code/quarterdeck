@@ -306,8 +306,9 @@ The 4 KiB writes go to one scratch file beside the test file, which is
 removed. The test file itself is never written, a device never at all,
 and nothing is filed. qd also checks the design itself:
 
-- **A whole-number factor at a level that is not one**, such as doe's
-  Box-Behnken on 1..32, whose middle is 16.5 (DOE-005), is refused. fio
+- **A whole-number factor at a level that is not one**, such as the
+  middle of a Box-Behnken on 1..32 from a doe older than 0.5.4, 16.5
+  (DOE-005), is refused. fio
   3.36's parse takes `--numjobs=4.5` and runs 4 jobs, and reads
   `--bs=4.5k` as 4 bytes, while the point is filed at the level given.
 - **A point longer than `--timeout`** is refused, since qd would stop it
@@ -494,11 +495,12 @@ effects, as `analyze` ranks them) and writes the follow-up's config:
   screen's best corner: the follow-up measures the region the screen
   measured, with middle levels. Moving the region is a judgement, so it
   is yours: edit the levels in the config, and `qd doe plan` it again.
-  Box-Behnken puts a middle level at the mean of the two (1 and 32 make
-  16.5), which a count such as `iodepth` or `numjobs` cannot take; qd
-  warns, and making the two levels sum to an even number (2 and 32)
-  fixes it. (doe's central composite rounds whole-number factors; its
-  Box-Behnken does not.)
+  A doe older than 0.5.4 puts a Box-Behnken's middle level at the mean
+  of the two (1 and 32 make 16.5), which a count such as `iodepth` or
+  `numjobs` cannot take; qd warns, and upgrading doe, or making the two
+  levels sum to an even number (2 and 32), fixes it. (doehelper 0.5.4
+  rounds whole-number factors in both designs, DOE-005; its central
+  composite always did.)
 - The config keeps the screen's command and responses, and names the
   study it belongs to (`metadata.qd_study`, the screen's own name or its
   study) and what it follows (`metadata.qd_follows`). `-o FILE` names
