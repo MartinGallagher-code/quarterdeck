@@ -25,7 +25,7 @@ Judge and report
 Larger jobs
   qd split [HOSTS] --by rack|--into N  one host list into several
   qd campaign new|run|status|retry|ls  a system in parts, progress kept
-  qd doe init|plan|run|status|analyze|next|surface  experiments
+  qd doe init|plan|check|run|status|analyze|next|surface  experiments
   qd join RUN TELEMETRY                beside Splunk/Prometheus samples
 Stores and output
   qd store new|ls|use|rename|rm|clear|export|import    named stores
@@ -5421,6 +5421,8 @@ def cmd_doe(args):
                      "description in %s." % path)
         lines.extend(next_steps([
             ("%s doe plan %s" % (PROG, path), "the points doe lays out"),
+            ("%s doe check %s -s hosts.txt" % (PROG, path),
+             "is each host ready for them (QD-079)"),
             ("%s doe run %s -s hosts.txt" % (PROG, path),
              "measure them, the config's command at each"),
             ("%s doe analyze %s" % (PROG, doemod.design_name(cfg, path)),
@@ -5455,11 +5457,11 @@ def cmd_doe(args):
                 die("--%s chooses the drives an analysis reads: analyze, "
                     "next, surface and optimize take it, not %s" % (
                         flag, what))
-    if what != "run" and getattr(args, "drives_together", False) and \
-            what != "optimize":
+    if what not in ("run", "check", "optimize") and \
+            getattr(args, "drives_together", False):
         die("--drives-together is how qd doe run measures a host's drives")
     st = store_of(args)
-    if what == "run":
+    if what in ("run", "check"):
         return doe_run(args, st, doemod)
     if what == "status":
         from . import study as studymod
@@ -5542,8 +5544,8 @@ def cmd_doe(args):
         return doe_surface(args, st, doemod)
     if what == "optimize":
         return doe_optimize(args, st, doemod)
-    die("unknown doe action %r (init, plan, run, status, analyze, next, "
-        "surface, optimize)" % what)
+    die("unknown doe action %r (init, plan, check, run, status, analyze, "
+        "next, surface, optimize)" % what)
 
 
 def doe_sels(args, st, doemod, name, cfg, one=None):
@@ -5821,6 +5823,8 @@ def doe_next(args, st, doemod):
                                else "as %s is" % screen))
     lines.extend(next_steps([
         ("%s doe plan %s" % (PROG, path), "the points doe lays out"),
+        ("%s doe check %s --like %s" % (PROG, path, screen),
+         "is the host ready for them: fio parses every point"),
         ("%s doe run %s --like %s" % (PROG, path, screen),
          ("measure them on the drives of %s %s that %s ran on" % (
              sel.per, sel.group, screen)) if sel is not None and
@@ -6388,9 +6392,25 @@ def doe_run(args, st, doemod):
             if per_drive:
                 for t in targets_of(blocks[blk] if blocks else hs):
                     check_danger(drivesmod.fill(command, t), args.yes,
-                                 "doe run")
+                                 "doe %s" % args.action)
             else:
-                check_danger(command, args.yes, "doe run")
+                check_danger(command, args.yes, "doe %s" % args.action)
+    if args.action == "check":
+        # QD-079: every host (and drive) asked whether it is ready for
+        # these points, after the same checks a run makes; nothing is
+        # filed, and the design is not either
+        todo = [(rid, doemod.substitute(template, levels, fixed))
+                for rid, _, levels in pts
+                if not doemod.answered(done.get(rid, [])) or args.redo or
+                per_drive]
+        on = hs
+        if blocks:
+            keep = set(h.name for members in blocks.values()
+                       for h in members)
+            on = [h for h in hs if h.name in keep]
+        return doe_check(args, doemod, cfg, name, matrix, todo,
+                         targets_of(on) if per_drive else on, per_drive,
+                         mode)
     if new and not args.dry_run:
         if per_drive:
             meta = cfg.setdefault("metadata", {})
@@ -6475,6 +6495,130 @@ def doe_run(args, st, doemod):
         out("  next: %s doe analyze %s%s" % (
             PROG, name, "" if doemod.specs(cfg) else " -c COLUMN"))
     return worst
+
+
+def doe_check(args, doemod, cfg, name, matrix, todo, ts, per_drive, mode):
+    """qd doe check (QD-079): whether each host, or each drive, is ready
+    for the points a run would measure, todo [(point, command)], on ts.
+    One script a host or drive (quarterdeck/doecheck.py), nothing filed.
+    Exits 1 when anything is not ready, and says how to fix each."""
+    import textwrap
+    from . import doecheck
+    p = doecheck.plan(todo)
+    numeric = [f for f in cfg.get("factors") or []
+               if isinstance(f, dict) and f.get("levels") and
+               f.get("type") != "categorical"]
+    design = doecheck.level_rows(p.fio, doemod.between(matrix, numeric))
+    if p.seconds and args.timeout <= p.seconds:
+        design.append(("timeout", doecheck.FAIL, "a point runs %ds and "
+                       "--timeout is %gs: qd would stop it part way" % (
+                           p.seconds, args.timeout)))
+    unit = "drive" if per_drive else "host"
+    if not todo:
+        out("%s doe %s -- check: nothing left to run (--redo checks every "
+            "point again)" % (PROG, name))
+        return 0
+    job = fleet_run(args, ts, doecheck.command(p), name,
+                    extra={"tool": "probe"}, store=False,
+                    per_drive=per_drive)
+    if job is None:
+        # --dry-run: the check's own command was printed, nothing ran
+        return 0
+    wrap = max(48, min(width_of(args) or 100, 110))
+    lines = ["%s doe %s -- check: %s to measure, on %s; the design is "
+             "not run, and nothing is filed" % (
+                 PROG, name, plural(len(todo), "point"),
+                 plural(len(job.last), unit))]
+    per = []
+    for r in job.last:
+        who = drivesmod.target_label(r.host.name, drivesmod.drive_of(r.host))
+        per.append((who, doecheck.judge(p, doecheck.read(r.stdout),
+                                        r.outcome == fleet.OK,
+                                        r.error())))
+    if design:
+        per.append(("the design", design))
+    width = max(len(c) for _, rows in per for c, _, _ in rows)
+    for who, rows in per:
+        lines.append("  %s" % who)
+        for check, result, detail in rows:
+            lines.extend(textwrap.wrap(
+                detail, wrap, initial_indent="    %-4s  %-*s  " % (
+                    result, width, check),
+                subsequent_indent=" " * (12 + width),
+                break_on_hyphens=False) or ["    %-4s  %s" % (result,
+                                                             check)])
+    if p.seconds:
+        each = len(todo) * p.seconds
+        slots = 1
+        if per_drive and mode != drivesmod.TOGETHER:
+            slots = max([len(g) for _, g in drivesmod.by_host(ts)] or [1])
+        device = p.file.startswith("/dev/") and \
+            not p.file.startswith("/dev/shm/")
+        text = "%s%s of %d s (a %d s ramp, then %d s measured): %s of fio " \
+            "on each %s%s%s" % (
+                "" if p.timed else "up to ", plural(len(todo), "point"),
+                p.seconds, p.ramp, p.run, minutes(each), unit,
+                (", each of a host's %d drives in turn: %s in all" % (
+                    slots, minutes(each * slots))) if slots > 1 else "",
+                (", and before the first point fio lays out the %s file "
+                 "where it is not there yet" % doecheck.human(p.size))
+                if p.size and not device else "")
+        lines.extend(textwrap.wrap(text, wrap, initial_indent="  time  ",
+                                   subsequent_indent=" " * 8,
+                                   break_on_hyphens=False))
+    bad = [(who, c) for who, rows in per for c, res, _ in rows
+           if res == doecheck.FAIL]
+    if bad:
+        # one fix a kind of problem, naming where it is: an engine's row
+        # is named for the engine, and they share a fix
+        lines.extend(["", "  TO FIX"])
+        kinds = []
+        for who, c in bad:
+            key = c if c in doecheck.FIX else "engine"
+            got = [k for k in kinds if k[0] == key]
+            if not got:
+                kinds.append((key, [], []))
+                got = kinds[-1:]
+            for seq, v in ((got[0][1], c), (got[0][2], who)):
+                if v not in seq:
+                    seq.append(v)
+        for key, checks, where in kinds:
+            lines.extend(textwrap.wrap(
+                "%s (%s): %s" % (", ".join(checks), ", ".join(where),
+                                 doecheck.FIX[key]), wrap,
+                initial_indent="    * ", subsequent_indent=" " * 6,
+                break_on_hyphens=False))
+        where = sorted(set(w for w, _ in bad if w != "the design"))
+        parts = []
+        if where:
+            parts.append(("on %d of %s" % (len(where),
+                                           plural(len(job.last), unit)))
+                         if len(where) < len(job.last) else
+                         ("on %s" % plural(len(job.last), unit)))
+        if any(w == "the design" for w, _ in bad):
+            parts.append("in the design")
+        lines.append("%s doe %s -- check: %s, %s: fix %s, then check "
+                     "again" % (PROG, name, plural(len(bad), "problem"),
+                                " and ".join(parts),
+                                "it" if len(bad) == 1 else "them"))
+        sys.stdout.write("\n".join(lines) + "\n")
+        return 1
+    lines.append("%s doe %s -- check: ready on %s: qd doe run measures "
+                 "the %s" % (PROG, name, plural(len(job.last), unit),
+                             plural(len(todo), "point")))
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
+def minutes(seconds):
+    """A time to wait, as people say it: 45 s, about 10 minutes."""
+    if seconds < 120:
+        return "%d s" % seconds
+    import math
+    m = int(math.ceil(seconds / 60.0))
+    if m < 120:
+        return "about %d minutes" % m
+    return "about %.1f hours" % (m / 60.0)
 
 
 def drives_mode(args, cfg, lcfg, name, new, per_drive):
@@ -7984,11 +8128,11 @@ def build_parser():
     sp = verb("doe", "designed experiments: doe designs, qd measures, doe "
               "analyses")
     sp.add_argument("action",
-                    choices=["init", "plan", "run", "status", "analyze",
-                             "next", "surface", "optimize"])
+                    choices=["init", "plan", "check", "run", "status",
+                             "analyze", "next", "surface", "optimize"])
     sp.add_argument("target", metavar="CONFIG|NAME",
                     help="init: a starting config (fio, fio-drives); "
-                    "plan/run: a doe "
+                    "plan/check/run: a doe "
                     "config; status: a design's or a study's name; "
                     "analyze/next/surface: the design's name; optimize: "
                     "the study's (or the design to start from)")
@@ -8029,8 +8173,8 @@ def build_parser():
     sp.add_argument("-o", "--output", metavar="FILE",
                     help="next: the follow-up config (default NAME.json)")
     sp.add_argument("--like", metavar="DESIGN",
-                    help="run: on the hosts (and drives) DESIGN ran on, "
-                    "holding what it held")
+                    help="run, check: on the hosts (and drives) DESIGN ran "
+                    "on, holding what it held")
     sp.add_argument("--drives-together", action="store_true",
                     help="run: start all of a host's drives (drives=) at "
                     "once, for the bottlenecks they share; without it, one "

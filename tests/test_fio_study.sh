@@ -189,6 +189,68 @@ t_with_the_real_doe() {
     assert_file_exists rep/report.html
 }
 
+# The first real run, as docs/fio-study.md's runbook gives it (QD-079):
+# every command of its block, in order and as written, but for the host
+# (db07 there, a here) and the one edit it asks for (the test file).  Each
+# must exit 0: the check says ready before the screen and before the
+# follow-up, the rounds find the optimum, and the export is the one file
+# to send back.
+t_the_runbook() {
+    stand_in_doe
+    stand_in_fio
+    install_fake_ssh
+    stand_in_host_tools
+    fake_host a
+    mkdir -p "$TEST_TMPDIR/drive"
+    export FAKE_DF_AVAIL_KIB=104857600
+    export FIO_PEAK="iodepth=60,numjobs=6,scale=0.2"
+    export QD_SSH="$FAKE_BIN/ssh" QD_SCP="$FAKE_BIN/scp"
+    unset QD_STORE
+    "$PY" - "$QD_DIR/docs/fio-study.md" > runbook.txt <<'PYEOF'
+import sys
+text = open(sys.argv[1]).read().split("\n## The first real run\n", 1)[1]
+block = text.split("```bash\n", 1)[1].split("```", 1)[0]
+for ln in block.splitlines():
+    cmd = ln.split("  #", 1)[0].strip()
+    if cmd and not cmd.startswith("#"):
+        print(cmd)
+PYEOF
+    assert_eq "$(wc -l < runbook.txt | tr -d ' ')" 13
+    local n=0 cmd rc
+    while IFS= read -r cmd; do
+        n=$((n + 1))
+        cmd="${cmd//db07/a}"
+        set +e
+        PY="$PY" QD_DIR="$QD_DIR" bash -c \
+            "qd() { \"\$PY\" \"\$QD_DIR/qd\" \"\$@\"; }; $cmd" \
+            > "step$n.out" 2> "step$n.err" < /dev/null
+        rc=$?
+        set -e
+        if [ "$rc" != 0 ]; then
+            cat "step$n.out" "step$n.err"
+            fail "step $n exited $rc: $cmd"
+        fi
+        if [ "$cmd" = "qd doe init fio" ]; then
+            sed -i.bak "s#/mnt/DRIVE/qd-fio.dat#$TEST_TMPDIR/drive/qd-fio.dat#" fio-screen.json
+        fi
+    done < runbook.txt
+    assert_eq "$n" 13
+    assert_contains "$(flat step4.out)" "check: ready on 1 host: qd doe run measures the 8 points"
+    assert_contains "$(flat step5.out)" "dry run: 8 of 8 points would be measured"
+    assert_contains "$(flat step6.out)" "8 of 8 points measured"
+    assert_contains "$(flat step8.out)" "wrote $FU.json: central-composite on 2 factors, 16 points"
+    assert_contains "$(flat step9.out)" "check: ready on 1 host: qd doe run measures the 16 points"
+    assert_contains "$(flat step10.out)" "16 of 16 points measured"
+    assert_contains "$(flat step12.out)" "fio-screen: read_iops, an optimum found"
+    assert_contains "$(flat step12.out)" "--iodepth=60 --numjobs=6"
+    echo "  (the runbook's study: $(calls) fio runs; $(grep -o 'budget *[0-9]* of 60 runs made' step12.out | head -n 1))"
+    tar -tzf fio-study.tgz > list.txt
+    [ -s list.txt ] || fail "fio-study.tgz is empty"
+    # the checks wrote nothing they kept
+    assert_eq "$(ls -A "$TEST_TMPDIR/drive")" ""
+}
+
 run_test "the whole study, from the screen to the settings to use"  t_the_whole_study
+run_test "the first real run, as the runbook gives it"              t_the_runbook
 run_test "with the real doe, where installed"                        t_with_the_real_doe
 finish

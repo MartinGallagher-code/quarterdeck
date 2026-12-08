@@ -35,6 +35,7 @@ The front page is [the README](../README.md).
   - [A system in parts: `qd campaign`](larger-jobs.md#a-system-in-parts-qd-campaign)
   - [Designed experiments: `qd doe`](larger-jobs.md#designed-experiments-qd-doe)
 - **[A fio tuning study, start to finish](fio-study.md)**: a drive's best fio settings in seven `qd doe` steps.
+  - [The first real run](fio-study.md#the-first-real-run): check the host with `qd doe check`, the commands in order, how long each takes, and what to send back.
 - **[Telemetry, the floor plan and export](telemetry-and-export.md)**
   - [Beside the telemetry: `qd join`](telemetry-and-export.md#beside-the-telemetry-qd-join)
   - [On the floor plan](telemetry-and-export.md#on-the-floor-plan)

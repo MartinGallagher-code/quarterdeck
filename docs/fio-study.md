@@ -15,6 +15,7 @@ to read in each answer. Part of [the manual](README.md).
 
 ```bash
 qd doe init fio                                             # 1. the screen's config
+qd doe check fio-screen.json -s host.txt                    #    is the host ready for it
 qd doe run fio-screen.json -s host.txt                      #    its 8 points
 qd doe analyze fio-screen                                   #    what moves each response
 qd doe analyze fio-screen -c read_iops --report             # 2. doe's charts; qd web draws its own
@@ -46,6 +47,59 @@ Before you start:
   the host lines name the drives, and `{drive}` in the command is each
   one's file.
 
+## The first real run
+
+What to run on one drive of one host the first time, in order, how long
+each step takes, what to look at after it, and what to send back. These
+are the commands the suite runs, in this order, on its stand-in fio
+(`tests/test_fio_study.sh`, "the first real run, as the runbook gives
+it"), so each one is known to parse and to run.
+
+**What you need.** On the machine qd runs on: `pip install --upgrade
+doehelper provost`. `qd doctor` lists them, and doe should be 0.5.2 or
+later (it has the fix for a withheld optimum, DOE-003). On the host you
+need fio, and a filesystem on the drive under test with room for the file
+(`size`, 8 GiB). `qd doe check` checks the rest.
+
+```bash
+qd store new fio-study && qd store use fio-study               # the study's own store
+qd doe init fio                                                # writes fio-screen.json
+# fio-screen.json: fixed_factors.filename, a file on the drive under test
+echo db07 > host.txt                                           # the host, as ssh reaches it
+qd doe check fio-screen.json -s host.txt                       # fix what it says until it is ready
+qd doe run fio-screen.json -s host.txt --dry-run               # the 8 fio commands; nothing runs
+qd doe run fio-screen.json -s host.txt                         # the screen: 8 points
+qd doe analyze fio-screen                                      # which settings move each response
+qd doe next fio-screen -c read_iops                            # writes the follow-up's config
+qd doe check fio-screen-read-iops-ccd.json --like fio-screen   # its points, on the same drive
+qd doe run fio-screen-read-iops-ccd.json --like fio-screen     # the follow-up: 16 points
+qd doe surface fio-screen-read-iops-ccd                        # where the best settings are
+qd doe optimize fio-screen -c read_iops --budget 60            # rounds to the command to use
+qd store export fio-study.tgz                                  # the one file to send back
+```
+
+How long each step takes, at the screen's settings (a point is a 10 s
+ramp, then 60 s measured):
+
+| Step | How long | What to look at |
+|---|---|---|
+| `qd doe check` | seconds | Every row `ok`, and the last line `ready`. Otherwise `TO FIX` says what to do for each problem; fix it and check again. |
+| `--dry-run` | seconds | Each of the 8 commands has your file in it. |
+| the screen | 8 × 70 s, about 10 minutes, and before the first point fio lays out the 8 GiB file (seconds on an NVMe drive, a minute or two on a disk) | `8 of 8 points measured`. A point that failed is named, and running the same command again measures only it. |
+| `qd doe analyze` | seconds | The `big:` factors of each response. Choose the response that matters for the drive's work, and give it to `qd doe next -c`. |
+| `qd doe next` | seconds | The factors it varies, and the file it wrote. A `-bbd.json` file (Box-Behnken, for 3 or 4 factors) has levels between two whole numbers, which `qd doe check` refuses until DOE-005 is released. Either give `--factors` two of them, or set its `settings.operation` to `central_composite` (22 points for 3 factors, about 26 minutes). |
+| the follow-up | 16 × 70 s, about 19 minutes | `16 of 16 points measured`. |
+| `qd doe surface` | seconds | The `so` line: the best point is **inside** the region, or **on its edge** and another round is needed (step 7 does that round itself). |
+| `qd doe optimize` | up to `--budget` runs: 60 × 70 s is 70 minutes. The suite's study used 29 runs, about 34 minutes. | `an optimum found` and the `command` line: the fio command to use. It exits 1 when it stops short, and says why. |
+
+The whole study is about one to two hours on one drive. Every run writes
+to the drive, within the file; `--budget` is the bound on how much.
+
+**What to send back:** `fio-study.tgz`, from `qd store export`. It holds
+every run with fio's whole JSON, the designs, and the study, so a session
+can `qd store import` it and run any `qd doe` step on your numbers. Send
+anything that surprised you as well, with the command and what it said.
+
 The output below is from the test suite's run of this study
 (`tests/test_fio_study.sh`), with the real doe and a stand-in fio whose
 read IOPS is a hill with its top at iodepth 60 and 6 jobs. A real drive's
@@ -57,6 +111,7 @@ numbers are noisier; what to read in them is the same.
 qd doe init fio                              # writes fio-screen.json
 $EDITOR fio-screen.json                      # fixed_factors.filename: a file on the drive
 echo db07 > host.txt
+qd doe check fio-screen.json -s host.txt     # fio, the file's room, O_DIRECT, engines, each point
 qd doe run fio-screen.json -s host.txt --dry-run   # the 8 fio commands; runs and files nothing
 qd doe run fio-screen.json -s host.txt       # 8 points, about 10 minutes
 qd doe analyze fio-screen                    # every response; -c read_iops for one
@@ -251,9 +306,9 @@ starts again at step 3 with its own `qd doe next -c`.
 prediction, or a round that still gained 2% or more, mean another round
 of points near the optimum and another confirmation. When the budget runs
 out first, or doe proposes nothing new, qd says why, recommends the best
-settings measured (marked not confirmed) and exits 1. doe 0.5.0 can also report no
-best point for a region whose fit is good, when its optimiser flags the
-search as not converged; qd then stops with "doe optimize found no best
-point inside ... to confirm". The best point measured is still
-recommended, and a `qd run` of its command at those settings is the
-confirmation.
+settings measured (marked not confirmed) and exits 1. doe 0.5.0 and
+0.5.1 can also report no best point for a region whose fit is good, when
+their optimiser flags the search as not converged (DOE-003, fixed in
+doehelper 0.5.2); qd then stops with "doe optimize found no best point
+inside ... to confirm". The best point measured is still recommended, and
+a `qd run` of its command at those settings is the confirmation.

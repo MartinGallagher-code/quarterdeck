@@ -5,6 +5,63 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.53.0 — 2026-12-08
+
+`qd doe check`: is each host ready for a design's points, before the
+first one runs (QD-079, getting the fio study ready for its first real
+run). Minor: a new action.
+
+### Added
+- **`qd doe check CONFIG -s HOSTS`** checks every host (every drive, with
+  `drives=`) that `qd doe run` would measure on, with one ssh each, and
+  runs nothing of the design. It takes `run`'s options: `--like`,
+  `--blocks-by`, `--drives-together`, `--redo`, `--timeout`, `--dry-run`.
+  For each host it says:
+  - whether the command's program is installed, and its version
+    (`fio-3.36`);
+  - for fio, the test file's directory, its filesystem and free space
+    against the largest `size=` among the points (a file already there
+    counts as room it already has);
+  - whether the filesystem takes O_DIRECT (when `direct=1` is a level), and
+    each ioengine among the levels, by a 4 KiB fio job, so an io_uring the
+    kernel refuses ("Operation not permitted") shows here, which fio's
+    parse does not catch;
+  - whether every point's own command parses, with `fio --parse-only`.
+  In the design itself it refuses a whole-number factor at a level that is
+  not one (fio would run `--numjobs=4.5` as 4, and file it as 4.5; a
+  Box-Behnken on 1..32 puts the middle at 16.5, DOE-005), and a
+  `--timeout` no longer than a point's runtime and ramp. It ends with how long the
+  points will take (8 points of 70 s: about 10 minutes of fio), and a TO
+  FIX list, one fix per kind of problem. Exit 0 when ready, 1 with what
+  to fix.
+- **It keeps nothing.** On the host, the only thing written is a 4 KiB
+  scratch file beside the test file, created so it never replaces one,
+  and removed when the check ends; never the test file itself, and
+  nothing at all when the test file is a device. Nothing is filed in the
+  store.
+- **docs/fio-study.md: "The first real run"**: what you need, the
+  thirteen commands from `qd store new` to `qd store export`, how long
+  each step takes and what to look at, and what to send back. The suite
+  runs those commands as written, in order, against a stand-in host.
+- `qd doe init`'s and `qd doe next`'s tips say to check before running.
+
+### Tests
+- `tests/test_doe_check.sh` (19 cases): a ready host; nothing kept on the
+  host or in the store, and nothing left to check once every point is
+  measured; no fio; no directory; too little space; no
+  O_DIRECT; an ioengine not built in, and one the kernel refuses; a point
+  fio's parse refuses; a fractional level; a timeout shorter than a
+  point; a device; a directory it cannot write; an unreachable host; a
+  fio without `--parse-only`; two drives; another command than fio; this
+  machine's own `dd` and `df`; a dry run; and a mutation that skips the
+  space test and shows its case fail.
+- `tests/test_fio_study.sh`: a case runs the runbook's commands in order.
+- The stand-in fio prints a version, and can be told its ioengine is not
+  built in or refused by the kernel, or that it has no `--parse-only`;
+  its parse refuses an unknown `rw` or ioengine. `stand_in_host_tools`
+  gives a `df` and a `dd` that can be told how much is free and to
+  refuse O_DIRECT.
+
 ## 0.52.2 — 2026-12-08
 
 `qd doe run --dry-run` changes nothing (QD-078, found on the way to the

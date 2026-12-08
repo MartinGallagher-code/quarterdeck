@@ -215,6 +215,7 @@ such a machine, run one worker per store, or switch the machine to GNU's
 
 ```bash
 qd doe plan iperf.json                      # the design doe makes: points, blocks, levels
+qd doe check fio-screen.json -s hosts.txt   # is each host ready: fio, room for the file, O_DIRECT, engines
 qd doe run iperf.json -s hosts.txt -- 'iperf3 -c peer -P {streams} -w {window}'
 qd doe status iperf                         # which points are measured
 qd doe analyze iperf -c mbps                # doe's main effects, interactions, ANOVA, power
@@ -278,6 +279,42 @@ the config can still change -- the file it holds fixed, its command --
 and the next run, dry or real, takes it as it now is. Once a design has
 run, a dry run of it shows the points left to measure, and is refused
 just as a real run is if the command or the fixed factors have changed.
+
+**Checking the hosts before the first point: `qd doe check`.** `qd doe
+check CONFIG -s hosts.txt` (or `--like DESIGN`, and every flag `qd doe
+run` takes) asks each host, and each drive with `drives=`, whether it can
+run the points a real run would measure, and says how to fix what it
+cannot. It makes the same checks first as a run (a `/dev/` file is
+refused without `--yes`), then runs one small shell script a host or
+drive, one ssh each:
+
+- **the command's program**, on the PATH a non-interactive ssh session
+  has, with fio's version;
+- for a fio command, **the test file's directory**, its filesystem, and
+  **the free space** against `--size` (less what of the file is there
+  already: fio reuses it);
+- **O_DIRECT**, with a 4 KiB `dd oflag=direct`, when `direct=1` is a
+  level;
+- **every ioengine among the levels**, each with a 4 KiB fio job. This
+  is what finds an io_uring that the kernel refuses
+  (`kernel.io_uring_disabled`), which fio's parse lets through;
+- **every point's command through `fio --parse-only`**, which runs and
+  opens nothing.
+
+The 4 KiB writes go to one scratch file beside the test file, which is
+removed. The test file itself is never written, a device never at all,
+and nothing is filed. qd also checks the design itself:
+
+- **A whole-number factor at a level that is not one**, such as doe's
+  Box-Behnken on 1..32, whose middle is 16.5 (DOE-005), is refused. fio
+  3.36's parse takes `--numjobs=4.5` and runs 4 jobs, and reads
+  `--bs=4.5k` as 4 bytes, while the point is filed at the level given.
+- **A point longer than `--timeout`** is refused, since qd would stop it
+  part way.
+
+The check says how long the points take (`--ramp_time` and `--runtime`
+a point). It exits 0 when every host is ready, and 1 otherwise, with a
+fix for each problem. `--dry-run` prints the check's own command.
 
 **Seeing the effects.** `--report` lets doe make its plots (Pareto, main
 effects, half-normal, response surfaces where it fits one) and its HTML

@@ -4,6 +4,7 @@
 
     qd doe init fio                          a starting config: fio's screen
     qd doe plan CONFIG.json                  the design doe makes of it
+    qd doe check CONFIG.json -s hosts.txt    is each host ready to run it
     qd doe run CONFIG.json -s hosts.txt -- 'iperf3 -c peer -P {streams}'
     qd doe status NAME                       which points are measured
     qd doe analyze NAME -c COLUMN[,COL...]   doe's effects, ANOVA, power
