@@ -122,7 +122,9 @@ ready for its first real run). Minor: new actions and options.
   request's run and main's provost 2.1.0 jobs (which run only after a
   merge). With the old figures, QD-079's longer suites would have dealt
   provost 2.1.0's third share about 25.4 of its 25 minutes; these deal
-  its longest about 22.6.
+  its longest about 22.6, at the speed of main's run. A runner's speed
+  varies by about a third between runs, so that is an estimate, not a
+  margin.
 - The stand-in fio prints a version, and can be told its ioengine is not
   built in or refused by the kernel, or that it has no `--parse-only`;
   its parse refuses an unknown `rw` or ioengine. `stand_in_host_tools`
