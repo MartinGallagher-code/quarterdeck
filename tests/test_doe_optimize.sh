@@ -24,6 +24,22 @@ calls() { wc -c < "$FAKE_BIN/fio-calls" | tr -d ' '; }
 
 PEAK="iodepth=60,numjobs=6"
 
+# file the design CONFIG as qd doe run files it before its first point,
+# and run none of it: a design in the store with nothing measured (a dry
+# run files nothing, QD-078, so it cannot stand in for this)
+file_only() {
+    "$PY" - "$QD_DIR" "$1" <<'PYEOF'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from quarterdeck import doe, filing, store
+cfg = doe.read_config(sys.argv[2])
+seed = doe.seed_of(cfg)
+st = store.Store(os.environ["QD_STORE"])
+doe.file_design(st, filing.Provost(st), doe.design_name(cfg, sys.argv[2]),
+                doe.command_of(cfg), seed, None, cfg, doe.generate(cfg, seed))
+PYEOF
+}
+
 # the central composite on host a, its best point on its edge (in the
 # study $1, when given); optimize runs against the same hill
 start() {
@@ -144,7 +160,7 @@ t_the_budget_exactly_and_carrying_on() {
     stand_in_doe
     # the central composite is the follow-up of a screen, scr, whose name
     # is the study's; another design, two, is in a study with none.  Each
-    # is filed by --dry-run, which runs nothing
+    # is filed and nothing of it run (file_only)
     start scr
     "$PY" - <<'PYEOF'
 import json
@@ -156,8 +172,8 @@ for name, study in (("scr", None), ("two", "other")):
     c["settings"]["operation"] = "full_factorial"
     json.dump(c, open(name + ".json", "w"))
 PYEOF
-    qdf doe run scr.json -s hosts.txt --dry-run > /dev/null 2>&1
-    qdf doe run two.json -s hosts.txt --dry-run > /dev/null 2>&1
+    file_only scr.json
+    file_only two.json
     base="$(calls)"
     # what optimize refuses, before it runs anything
     qd_rc doe optimize scr -c read_iops 2> err

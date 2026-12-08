@@ -185,6 +185,33 @@ t_like_runs_where_the_screen_ran() {
     assert_contains "$(cat err)" "b answered at none of the 16 points run here (b unreachable) -- fio-screen ran there; has it gone?"
 }
 
+# a dry run of a follow-up (QD-078): every point's command on the
+# screen's hosts, and nothing run or filed; the real run after it is filed
+# in the screen's study as ever
+t_like_dry_run_files_nothing() {
+    fixture screen-a-b screened a b
+    qd doe next fio-screen -c write_iops > /dev/null
+    f=fio-screen-write-iops-ccd.json
+    : > "$FAKE_SSH_LOG"
+    before="$(git -C "$QD_STORE" rev-list --count HEAD)"
+    qdf_rc doe run "$f" --like fio-screen --dry-run > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "like fio-screen: on its 2 hosts a, b, with its command"
+    assert_eq "$(grep -c -- '--filename=/srv/scratch/qd-fio.dat --size=8G' out)" "32"
+    assert_eq "$(tail -n 1 out)" "qd doe fio-screen-write-iops-ccd -- dry run: 16 of 16 points would be measured, in 16 runs; nothing ran, and nothing was filed"
+    assert_eq "$(git -C "$QD_STORE" rev-list --count HEAD)" "$before"
+    assert_eq "$(ssh_calls)" "0"
+    qd_rc doe status fio-screen-write-iops-ccd 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "no design 'fio-screen-write-iops-ccd' in the store"
+    assert_contains "$(cat err)" "it has not been run there"
+    qdf_rc doe run "$f" --like fio-screen -q > out
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "16 of 16 points measured"
+    out="$(qd doe status fio-screen-write-iops-ccd)"
+    assert_contains "$out" "study    fio-screen (follows fio-screen: write_iops; like fio-screen)"
+}
+
 t_with_the_real_doe() {
     if ! command -v doe > /dev/null 2>&1; then
         echo "  (doe is not installed here: pip install doehelper)"
@@ -210,5 +237,6 @@ run_test "held factors at their better level"           t_held_factors_at_their_
 run_test "a categorical factor is held, and said"       t_a_categorical_factor_is_held
 run_test "next refuses what it cannot do"               t_next_refuses_what_it_cannot_do
 run_test "--like runs where the screen ran"             t_like_runs_where_the_screen_ran
+run_test "--like --dry-run files nothing (QD-078)"      t_like_dry_run_files_nothing
 run_test "with the real doe, where installed"           t_with_the_real_doe
 finish

@@ -124,6 +124,106 @@ t_a_refused_first_run_files_no_design() {
     assert_contains "$(cat out)" "4 of 4 points measured"
 }
 
+# the store's commits: none before anything is filed
+commits() { git -C "$QD_STORE" rev-list --count HEAD 2>/dev/null || echo 0; }
+
+# the config with a file held fixed (fixed_factors) and the command in it,
+# as qd doe init fio writes one
+held() {
+    cat > bench.json <<EOF
+{"metadata": {"name": "Stream test",
+              "qd_command": "echo \"mbps: \$(( 900 + 300 * ({streams} > 1) + {window} / 8 ))\" # {file}"},
+ "factors": [{"name": "streams", "levels": ["1", "4"], "type": "continuous"},
+             {"name": "window", "levels": ["64", "1024"], "type": "continuous"}],
+ "fixed_factors": {"file": "$1"},
+ "responses": [{"name": "mbps", "optimize": "maximize"}],
+ "settings": {"operation": "full_factorial", "block_count": 1}}
+EOF
+}
+
+# a dry run files nothing (QD-078): the store as it was, no design, and
+# the config can still change before the first real run
+t_a_dry_run_files_nothing() {
+    stand_in_doe
+    seed
+    held /tmp/a.dat
+    before="$(commits)"
+    qdf_rc doe run bench.json -s hosts.txt --dry-run > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "# /tmp/a.dat"
+    assert_eq "$(tail -n 1 out)" "qd doe stream-test -- dry run: 4 of 4 points would be measured, in 4 runs; nothing ran, and nothing was filed"
+    assert_not_contains "$(cat out)" "nothing left to run"
+    assert_eq "$(commits)" "$before"
+    assert_eq "$(ssh_calls)" "0"
+    qd_rc doe status stream-test 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "no design 'stream-test' in the store"
+    assert_contains "$(cat err)" "it has not been run there"
+    # every check a real run makes: the typo guard refuses it, as one
+    qdf_rc doe run bench.json -s hosts.txt --dry-run -- 'echo {streams} {window} {file}; rm -rf /tmp/qd-x' 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "qd doe run --yes"
+    assert_eq "$(commits)" "$before"
+    # the file changed: not refused, dry or real
+    held /tmp/b.dat
+    qdf_rc doe run bench.json -s hosts.txt --dry-run > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "# /tmp/b.dat"
+    assert_not_contains "$(cat out)" "/tmp/a.dat"
+    assert_eq "$(commits)" "$before"
+    # and the command changed (-- overrides the config's): not refused
+    qdf_rc doe run bench.json -s hosts.txt --dry-run -- 'echo {streams} {window} {file}' > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "would be measured, in 4 runs"
+    assert_eq "$(commits)" "$before"
+    # the first real run files it as it always did, with the file given
+    qdf_rc doe run bench.json -s hosts.txt -q > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "4 of 4 points measured"
+    assert_contains "$(qd doe status stream-test)" "4 of 4 points measured"
+    assert_eq "$(ssh_calls)" "16"
+    # a dry run of it now, everything measured: nothing left, said so
+    qdf_rc doe run bench.json -s hosts.txt --dry-run > out 2> err
+    assert_status "$QD_RC" 0
+    assert_eq "$(tail -n 1 out)" "qd doe stream-test -- dry run: nothing left to run, 4 of 4 points measured (--redo runs them again); nothing ran, and nothing was filed"
+    qdf_rc doe run bench.json -s hosts.txt --dry-run --redo > out 2> err
+    assert_contains "$(tail -n 1 out)" "dry run: 4 of 4 points would be measured, in 4 runs"
+    assert_eq "$(ssh_calls)" "16"
+}
+
+# a dry run of a design already filed: every check a real run makes, and
+# nothing filed; the points left are counted, never "nothing left"
+t_a_dry_run_of_a_filed_design() {
+    stand_in_doe
+    seed
+    held /tmp/a.dat
+    # the two points with window 1024 fail on every host: not measured
+    qdf_rc doe run bench.json -s hosts.txt -q -- '[ {window} = 64 ] && echo "mbps: 1 {streams} {file}"' > out 2> err
+    assert_contains "$(cat out)" "2 of 4 points measured"
+    before="$(commits)"
+    calls="$(ssh_calls)"
+    qdf_rc doe run bench.json -s hosts.txt --dry-run -- '[ {window} = 64 ] && echo "mbps: 1 {streams} {file}"' > out 2> err
+    assert_status "$QD_RC" 0
+    assert_eq "$(tail -n 1 out)" "qd doe stream-test -- dry run: 2 of 4 points would be measured, in 2 runs; nothing ran, and nothing was filed"
+    assert_eq "$(commits)" "$before"
+    assert_eq "$(ssh_calls)" "$calls"
+    # another command, or another file held: refused, dry run or not
+    qdf_rc doe run bench.json -s hosts.txt --dry-run -- 'echo {streams} {window} {file}' 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "the design stream-test was run with another command"
+    held /tmp/b.dat
+    qdf_rc doe run bench.json -s hosts.txt --dry-run -- '[ {window} = 64 ] && echo "mbps: 1 {streams} {file}"' 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "the design stream-test was run with other fixed factors (file=/tmp/a.dat)"
+    # and --blocks-by, as a real run
+    held /tmp/a.dat
+    qdf_rc doe run bench.json -s hosts.txt --dry-run --blocks-by rack -- '[ {window} = 64 ] && echo "mbps: 1 {streams} {file}"' 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "the design stream-test was run without --blocks-by"
+    assert_eq "$(commits)" "$before"
+    assert_eq "$(ssh_calls)" "$calls"
+}
+
 # plan shows the order run measures in: the same seed, from the config
 t_plan_is_the_order_run_measures() {
     stand_in_doe
@@ -272,6 +372,8 @@ run_test "--blocks-by: a block per host group"       t_blocks_run_on_host_groups
 run_test "a {name} that is no factor: refused"       t_a_factor_that_is_not_there_is_refused
 run_test "a refused point: nothing runs"              t_a_refused_point_runs_nothing
 run_test "a refused first run files no design"       t_a_refused_first_run_files_no_design
+run_test "a dry run files nothing (QD-078)"          t_a_dry_run_files_nothing
+run_test "a dry run of a filed design checks it all" t_a_dry_run_of_a_filed_design
 run_test "plan is the order run measures"           t_plan_is_the_order_run_measures
 run_test "no doe: how to get it"                     t_no_doe_says_how_to_get_it
 run_test "with the real doe, where installed"        t_with_the_real_doe
