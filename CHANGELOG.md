@@ -8,8 +8,11 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 ## 0.53.0 — 2026-12-08
 
 `qd doe check`: is each host ready for a design's points, before the
-first one runs (QD-079, getting the fio study ready for its first real
-run). Minor: a new action.
+first one runs; the fio screen run twice, so its analysis can tell an
+effect from noise; `qd doe init fio --set filename=...`; and a runbook
+for the first real run that works on this machine or any host and
+collects what to send back in one file (QD-079, getting the fio study
+ready for its first real run). Minor: new actions and options.
 
 ### Added
 - **`qd doe check CONFIG -s HOSTS`** checks every host (every drive, with
@@ -31,19 +34,57 @@ run). Minor: a new action.
   not one (fio would run `--numjobs=4.5` as 4, and file it as 4.5; a
   Box-Behnken on 1..32 puts the middle at 16.5, DOE-005), and a
   `--timeout` no longer than a point's runtime and ramp. It ends with how long the
-  points will take (8 points of 70 s: about 10 minutes of fio), and a TO
+  points will take (16 points of 70 s: about 19 minutes of fio), and a TO
   FIX list, one fix per kind of problem. Exit 0 when ready, 1 with what
-  to fix.
+  to fix. Points that run the same command (a design run twice, or a
+  Box-Behnken's centre points) are parsed once, and a command fio
+  refuses is one row naming all its points.
 - **It keeps nothing.** On the host, the only thing written is a 4 KiB
   scratch file beside the test file, created so it never replaces one,
   and removed when the check ends; never the test file itself, and
   nothing at all when the test file is a device. Nothing is filed in the
   store.
-- **docs/fio-study.md: "The first real run"**: what you need, the
-  thirteen commands from `qd store new` to `qd store export`, how long
-  each step takes and what to look at, and what to send back. The suite
-  runs those commands as written, in order, against a stand-in host.
+- **`qd doe init fio --set NAME=VALUE`** holds a fixed factor at your
+  value in the config it writes: `--set filename=/mnt/nvme1/qd-fio.dat`
+  names the file fio writes on the drive, with no editing of the JSON,
+  and `--set size=4G` suits a smaller drive. It refuses a factor the
+  design varies, a name the design does not hold (`sise`), and anything
+  but `NAME=VALUE`; and with any action but `init`.
+- **docs/fio-study.md: "The first real run"**: what you need, where it
+  runs (another host over ssh, or this machine with every `-s host.txt`
+  left out), the sixteen commands from `qd store new` to the `tar` of
+  the results, how long each step takes and what to look at (the ANOVA's
+  p-values and its `Block` row among them), other responses to follow,
+  and what to send back. The suite runs those commands as written, in
+  order, against a stand-in host, and again on this machine with no
+  host.
+- **What to send back is one file**, `fio-study-results.tgz`: the
+  screen's analysis and the follow-up's surface as qd printed them,
+  doe's HTML reports and plots for both, the rounds of `qd doe optimize`
+  and the fio command to use, every run of the study as `runs.csv`
+  (`qd compare --study --format csv`), and the store's export.
 - `qd doe init`'s and `qd doe next`'s tips say to check before running.
+
+### Changed
+- **The fio screen runs each of its 8 settings twice**
+  (`settings.block_count` 2 in what `qd doe init fio` writes): 16
+  points, about 19 minutes. Run once, the screen
+  left doe nothing to measure noise with, so its ANOVA had no F or
+  p-value, and a result could not be told from the drive's own
+  variation. The second pass gives every factor a p-value, and its
+  `Block` row shows a drive that changed between the passes (a write
+  cache filling, heat). A Plackett-Burman of 12 runs would need an
+  eighth factor (doe lays out 8 runs for 7 factors), so the screen keeps
+  its factors and levels. The owner asked for the study to be made "the
+  best you can, generic for wherever I want to run it, and returning
+  useful things", and these were the choices made.
+- `qd doe init fio-drives` still writes the screen run once: a drive
+  model's several drives measure each point again (`qd doe analyze
+  --block drive` gives doe that noise), and a second pass on every drive
+  would double a fleet's time, and the CI share that runs the drives
+  suite on provost 2.1.0 with it.
+- docs/larger-jobs.md's fio screen: `--set`, the 16 points, and what the
+  second pass gives.
 
 ### Tests
 - `tests/test_doe_check.sh` (19 cases): a ready host; nothing kept on the
@@ -55,7 +96,19 @@ run). Minor: a new action.
   fio without `--parse-only`; two drives; another command than fio; this
   machine's own `dd` and `df`; a dry run; and a mutation that skips the
   space test and shows its case fail.
-- `tests/test_fio_study.sh`: a case runs the runbook's commands in order.
+- `tests/test_fio_study.sh`: a case runs the runbook's commands in order
+  (with `pipefail`, so a step piped to `tee` fails if it does), and checks
+  what to send back: the two reports, the three analyses, `runs.csv`
+  with a row for each run of the study, and the export, all in the
+  `.tgz`. Another runs them on this machine, every `-s host.txt` left
+  out and no ssh to be had, through the follow-up. With the real doe,
+  the screen's ANOVA has an F and a p-value for each factor and for the
+  passes.
+- `tests/test_doe_fio.sh`: the config holds `block_count` 2, and the
+  plan lays out the same 8 settings in both blocks; `--set` and its
+  refusals, with nothing written; a failed setting fails in both passes.
+- The suites that run the fio screen count 16 points; `qd doe check`'s
+  cases count the commands fio parses once.
 - The stand-in fio prints a version, and can be told its ioengine is not
   built in or refused by the kernel, or that it has no `--parse-only`;
   its parse refuses an unknown `rw` or ioengine. `stand_in_host_tools`

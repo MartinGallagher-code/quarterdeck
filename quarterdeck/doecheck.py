@@ -18,8 +18,9 @@ counts as ready is Python, and tested.  On the host it runs:
                                 dd oflag=direct when direct=1 is a level,
                                 then 4 KiB fio jobs, one per ioengine
                                 among the levels, and removed on exit
-  fio --parse-only              each point's own command, which runs
-                                nothing and opens no file
+  fio --parse-only              each point's own command (once, where
+                                points share one), which runs nothing
+                                and opens no file
 
 It writes nothing else, never the test file itself, and nothing at all
 when the test file is a device: a run would write the device (which qd
@@ -95,7 +96,8 @@ class Plan(object):
         self.size_text = ""
         self.engines = []
         self.direct = False     # some point has --direct=1
-        self.parse = []         # [(point, [words])]
+        self.parse = []         # [("1,9", [words])]: each distinct
+                                # command once, with the points that run it
         self.seconds = None     # a point's --ramp_time + --runtime
         self.ramp = None
         self.run = None
@@ -183,7 +185,15 @@ def plan(commands):
             p.fio = False       # the points do not all run a plain fio
             return p
         o = fio_options(words)
-        p.parse.append((point, [words[0], "--parse-only"] + words[1:]))
+        cmd = [words[0], "--parse-only"] + words[1:]
+        # a replicated design (block_count 2, QD-079) runs each command
+        # once a block: fio parses it once, for every point that runs it
+        for i, (pts, seen) in enumerate(p.parse):
+            if seen == cmd:
+                p.parse[i] = ("%s,%s" % (pts, point), seen)
+                break
+        else:
+            p.parse.append((str(point), cmd))
         f = o.get("filename", "")
         if f and f not in p.files:
             p.files.append(f)
@@ -425,11 +435,15 @@ def judge(p, facts, answered, error=""):
         fails = facts.get("parse_fail") or []
         for v in fails:
             point, _, why = v.partition(" ")
-            rows.append(("points", FAIL, "point %s: %s" % (point, why)))
+            rows.append(("points", FAIL, "%s %s: %s" % (
+                "points" if "," in point else "point",
+                point.replace(",", ", "), why)))
         if not fails:
             rows.append(("points", OK, "%d of %d commands parse (fio "
-                         "--parse-only)" % (len(facts.get("parse_ok") or []),
-                                            len(p.parse))))
+                         "--parse-only)%s" % (
+                             len(facts.get("parse_ok") or []), len(p.parse),
+                             ", the %d points' distinct ones" % p.points
+                             if p.points > len(p.parse) else "")))
     return rows
 
 

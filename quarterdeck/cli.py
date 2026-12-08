@@ -5395,11 +5395,25 @@ def pacing_lines(pace):
 def cmd_doe(args):
     from . import doe as doemod
     what = args.action
+    sets = []
+    for item in getattr(args, "sets", None) or []:
+        name, eq, value = item.partition("=")
+        if not eq or not name.strip() or not value.strip():
+            die("--set takes NAME=VALUE, a fixed factor and what to hold it "
+                "at (--set filename=/mnt/nvme1/qd-fio.dat): not %r" % item)
+        sets.append((name.strip(), value.strip()))
+    if sets and what != "init":
+        die("--set holds a fixed factor in the config qd doe init writes; "
+            "for a config already written, edit its fixed_factors")
     if what == "init":
-        path, cfg = doemod.init(args.target)
-        lines = ["%s doe -- wrote %s: %s, %s" % (
+        path, cfg = doemod.init(args.target, sets=sets)
+        reps = (cfg.get("settings") or {}).get("block_count") or 1
+        lines = ["%s doe -- wrote %s: %s, %s%s" % (
             PROG, path, cfg["settings"]["operation"].replace("_", "-"),
-            plural(len(cfg["factors"]), "factor"))]
+            plural(len(cfg["factors"]), "factor"),
+            ", each setting run twice (block_count 2)" if reps == 2 else
+            ", each setting run %d times (block_count %d)" % (reps, reps)
+            if isinstance(reps, int) and reps > 2 else "")]
         import textwrap
         rows = [[f["name"], " / ".join(f["levels"]), f.get("label", "")]
                 for f in cfg["factors"]]
@@ -8139,6 +8153,11 @@ def build_parser():
     add_fleet(sp, preview=0)
     sp.add_argument("--name", help="the design's name (default the "
                     "config's)")
+    sp.add_argument("--set", action="append", dest="sets",
+                    metavar="NAME=VALUE",
+                    help="init: hold the fixed factor NAME at VALUE in the "
+                    "config it writes (filename=/mnt/nvme1/qd-fio.dat, "
+                    "size=4G); once for each")
     sp.add_argument("--seed", type=int, help="doe's run-order seed")
     sp.add_argument("--blocks-by", metavar="ATTR",
                     help="run the design's blocks on host groups by ATTR")

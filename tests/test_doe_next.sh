@@ -23,8 +23,7 @@ screen() {
         fake_host "$h"
         echo "$h" >> hosts.txt
     done
-    qd doe init fio > /dev/null
-    sed -i.bak "s#/mnt/DRIVE/qd-fio.dat#/srv/scratch/qd-fio.dat#" fio-screen.json
+    qd doe init fio --set filename=/srv/scratch/qd-fio.dat > /dev/null
     qdf doe run fio-screen.json -s hosts.txt -q > /dev/null
 }
 
@@ -93,7 +92,8 @@ t_held_factors_at_their_better_level() {
     # every point of the follow-up ran with the held levels
     n="$(grep -c -- '--rw=rw .*--ioengine=io_uring --direct=0' "$FAKE_SSH_LOG")"
     [ "$n" -ge 15 ] || fail "the held levels were not in the follow-up's commands ($n)"
-    assert_eq "$(grep -c -- '--rwmixread=30 --bs=' "$FAKE_SSH_LOG")" "$((15 + 4))"
+    # the follow-up's 15, and the screen's 4 settings at 30, each run twice
+    assert_eq "$(grep -c -- '--rwmixread=30 --bs=' "$FAKE_SSH_LOG")" "$((15 + 2 * 4))"
 }
 
 # a categorical factor is never varied: held at its better level, and said

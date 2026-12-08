@@ -28,8 +28,7 @@ ready_host() {
     fake_host a
     echo a > host.txt
     mkdir -p "$TEST_TMPDIR/drive"
-    qd doe init fio > /dev/null
-    sed -i.bak "s#/mnt/DRIVE/qd-fio.dat#$TEST_TMPDIR/drive/qd-fio.dat#" fio-screen.json
+    qd doe init fio --set "filename=$TEST_TMPDIR/drive/qd-fio.dat" > /dev/null
     export FAKE_DF_AVAIL_KIB=104857600
 }
 
@@ -53,7 +52,7 @@ t_a_ready_host() {
     check
     assert_status "$QD_RC" 0
     f="$(flat out)"
-    assert_contains "$f" "qd doe fio-screen -- check: 8 points to measure, on 1 host; the design is not run, and nothing is filed"
+    assert_contains "$f" "qd doe fio-screen -- check: 16 points to measure, on 1 host; the design is not run, and nothing is filed"
     assert_contains "$(row program)" "ok    program "
     assert_contains "$(row program)" "fio-3.36"
     assert_contains "$(row directory)" "$TEST_TMPDIR/drive, on /srv/fake (ext4)"
@@ -61,9 +60,11 @@ t_a_ready_host() {
     assert_contains "$f" "ok O_DIRECT 4 KiB written with O_DIRECT, and removed"
     assert_contains "$(row io_uring)" "ok "
     assert_contains "$(row libaio)" "ok "
-    assert_contains "$(row points)" "8 of 8 commands parse (fio --parse-only)"
-    assert_contains "$f" "time 8 points of 70 s (a 10 s ramp, then 60 s measured): about 10 minutes of fio on each host"
-    assert_contains "$f" "qd doe fio-screen -- check: ready on 1 host: qd doe run measures the 8 points"
+    # the screen runs each of its 8 settings twice (QD-079): fio parses
+    # each command once
+    assert_contains "$(row points)" "8 of 8 commands parse (fio --parse-only), the 16 points' distinct ones"
+    assert_contains "$f" "time 16 points of 70 s (a 10 s ramp, then 60 s measured): about 19 minutes of fio on each host"
+    assert_contains "$f" "qd doe fio-screen -- check: ready on 1 host: qd doe run measures the 16 points"
     assert_not_contains "$f" "FAIL"
     # one ssh, for the one host
     assert_eq "$(ssh_calls)" 1
@@ -82,7 +83,7 @@ t_writes_nothing_it_keeps() {
     [ ! -e "$QD_STORE" ] || fail "the check made the store $QD_STORE"
     qdf_rc doe run fio-screen.json -s host.txt -q > run.out 2> run.err
     assert_status "$QD_RC" 0
-    assert_contains "$(cat run.out)" "8 of 8 points measured"
+    assert_contains "$(cat run.out)" "16 of 16 points measured"
     # once every point is measured, there is nothing left to check;
     # --redo checks them all again
     check
@@ -90,7 +91,7 @@ t_writes_nothing_it_keeps() {
     assert_contains "$(cat out)" "check: nothing left to run (--redo checks every point again)"
     check --redo
     assert_status "$QD_RC" 0
-    assert_contains "$(flat out)" "check: ready on 1 host: qd doe run measures the 8 points"
+    assert_contains "$(flat out)" "check: ready on 1 host: qd doe run measures the 16 points"
 }
 
 t_no_fio() {
@@ -153,12 +154,11 @@ t_no_o_direct() {
     # no direct=1 among the levels: not asked
     "$PY" - <<'PYEOF'
 import json
-c = json.load(open("fio-screen.json.bak"))
+c = json.load(open("fio-screen.json"))
 c["factors"] = [f for f in c["factors"] if f["name"] != "direct"]
 c["fixed_factors"]["direct"] = "0"
 json.dump(c, open("fio-screen.json", "w"), indent=2)
 PYEOF
-    sed -i "s#/mnt/DRIVE/qd-fio.dat#$TEST_TMPDIR/drive/qd-fio.dat#" fio-screen.json
     check
     assert_status "$QD_RC" 0
     assert_eq "$(row O_DIRECT)" ""
@@ -189,7 +189,11 @@ t_a_point_fio_refuses() {
     check
     assert_status "$QD_RC" 1
     assert_contains "$(flat out)" "fio: failed parsing rw=randrww"
+    # 4 commands refused, each run by a point of each pass: a row for
+    # each command, naming both its points
     n="$(grep -c 'FAIL  points' out)"
+    assert_eq "$n" 4
+    n="$(grep -c 'FAIL  points     points [0-9]*, [0-9]*: ' out)"
     assert_eq "$n" 4
     assert_contains "$(flat out)" "points (a): fix that level (or the command) in the config"
 }
@@ -209,7 +213,8 @@ EOF
     qdf_rc doe check bbd.json -s host.txt > out 2> err
     assert_status "$QD_RC" 1
     f="$(flat out)"
-    assert_contains "$(row points)" "ok    points     15 of 15 commands parse"
+    # its 3 centre points run one command: fio parses it once
+    assert_contains "$(row points)" "ok    points     13 of 13 commands parse (fio --parse-only), the 15 points' distinct ones"
     assert_contains "$f" "the design FAIL levels iodepth 16.5, numjobs 4.5: fio takes a whole number there"
     assert_contains "$f" "use settings.operation central_composite"
     assert_contains "$f" "check: 1 problem, in the design: fix it, then check again"
