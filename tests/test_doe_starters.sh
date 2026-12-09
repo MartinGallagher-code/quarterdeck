@@ -474,6 +474,21 @@ t_a_value_only_you_know_is_refused_until_given() {
     assert_contains "$(cat err)" "filename is not given yet"
 }
 
+t_check_names_a_tool_the_design_needs() {
+    setup_starters
+    qd doe init nic --set peer=b --set iface=eth1 > /dev/null
+    qdf_rc doe check nic-screen.json -S a > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(tr -s ' ' < out)" "ok program $FAKE_BIN/iperf3"
+    assert_contains "$(tr -s ' ' < out)" "ok program $FAKE_BIN/ethtool"
+    # a host without ethtool: named, with what to do, and nothing run
+    PATH="$(path_without ethtool)" qdf_rc doe check nic-screen.json -S a > out 2> err
+    assert_status "$QD_RC" 1
+    assert_contains "$(tr -s ' ' < out)" "FAIL program ethtool is not installed: not on the PATH, and the design needs it"
+    assert_contains "$(tr -s ' \n' '  ' < out)" "install it on the host"
+    assert_eq "$(cat "$TEST_TMPDIR/ethtool.log" "$TEST_TMPDIR/iperf3.log")" ""
+}
+
 t_tcp_sets_its_sysctls_and_measures_at_them() {
     setup_starters
     own_host c
@@ -760,6 +775,7 @@ EOF
 run_test "--list: the starters, and doe's systems templates"     t_list_names_every_starter_and_template
 run_test "every starter explained, and plan takes it"           t_every_starter_is_explained_and_planned
 run_test "a value only you know is refused until given"         t_a_value_only_you_know_is_refused_until_given
+run_test "check names a tool the design needs"                 t_check_names_a_tool_the_design_needs
 run_test "tcp sets its sysctls and measures at them"            t_tcp_sets_its_sysctls_and_measures_at_them
 run_test "nic sets ring and coalescing, and puts them back"     t_nic_sets_ring_and_coalescing_and_puts_them_back
 run_test "cpu sets the governor and boost, either kind"         t_cpu_sets_its_frequency_policy

@@ -47,6 +47,10 @@ options.
   or adds one, `--maximize RESPONSE=COLUMN` points a template response
   at a column, and it says which responses still need one. Without
   `--from` it shows the template and the command line to give it.
+- **`qd doe check` checks every tool a config needs** (its
+  `metadata.qd_needs`, which each starter lists), beside the command's
+  own program: a host without ethtool fails the nic starter's check,
+  named, before anything is set.
 - `docs/larger-jobs.md`: *Ready-made experiments*, a worked example of
   each starter and of `--from-doe`.
 
@@ -58,7 +62,8 @@ options.
 
 ### Tests
 - `tests/test_doe_starters.sh` (in TIMES): `--list`, every starter
-  explained and planned, the refusal of a value still to give, `tcp`,
+  explained and planned, the refusal of a value still to give, `qd doe
+  check` naming a missing tool, `tcp`,
   `nic`, `cpu`, `memory` and `fio-latency` run on the fake hosts with
   stand-in iperf3, ethtool, sysctl and sysbench that read the host's
   settings (a point measured at the wrong one shows in the analysis),

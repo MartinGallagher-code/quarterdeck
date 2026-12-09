@@ -299,7 +299,8 @@ refused without `--yes`), then runs one small shell script a host or
 drive, one ssh each:
 
 - **the command's program**, on the PATH a non-interactive ssh session
-  has, with fio's version;
+  has, with fio's version, and **every other tool the config needs**
+  (`metadata.qd_needs`: ethtool for the nic starter, say);
 - for a fio command, **the test file's directory**, its filesystem, and
   **the free space** against `--size` (less what of the file is there
   already: fio reuses it);
@@ -593,7 +594,10 @@ qd doe analyze tcp-screen              # what moves throughput and retransmits
 
 Each is a **proposal**: the reason for every factor and level is its
 `description` in the file, and `qd doe init` prints the table of them.
-Edit levels, drop a factor or add one as with any config.
+Edit levels, drop a factor or add one as with any config. The tools it
+needs are listed in the file (`metadata.qd_needs`), and `qd doe check
+CONFIG -s hosts.txt` checks that each host has every one of them before
+anything is set.
 
 **A value only you know.** A starter holds what it cannot know (the
 peer iperf3 talks to, the NIC under test, the file fio writes) as a

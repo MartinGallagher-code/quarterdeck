@@ -7743,7 +7743,8 @@ def doe_check(args, doemod, cfg, name, matrix, todo, ts, per_drive, mode):
     Exits 1 when anything is not ready, and says how to fix each."""
     import textwrap
     from . import doecheck
-    p = doecheck.plan(todo)
+    needs = (cfg.get("metadata") or {}).get("qd_needs") or []
+    p = doecheck.plan(todo, needs if isinstance(needs, list) else [])
     numeric = [f for f in cfg.get("factors") or []
                if isinstance(f, dict) and f.get("levels") and
                f.get("type") != "categorical"]
