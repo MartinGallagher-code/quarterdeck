@@ -5405,14 +5405,41 @@ def cmd_doe(args):
     if sets and what != "init":
         die("--set holds a fixed factor in the config qd doe init writes; "
             "for a config already written, edit its fixed_factors")
+    for on, flag in ((getattr(args, "list_starters", False), "--list"),
+                     (getattr(args, "from_doe", None), "--from-doe")):
+        if on and what != "init":
+            die("%s is for qd doe init: %s" % (
+                flag, "the starting experiments, and doe's templates"
+                if flag == "--list" else "a config from one of doe's "
+                "templates"))
+    if what == "init" and getattr(args, "list_starters", False):
+        for on, flag in ((args.target, args.target), (sets, "--set"),
+                         (args.from_doe, "--from-doe"),
+                         (args.from_cmd is not None, "--from")):
+            if on:
+                die("qd doe init --list lists what there is, and writes "
+                    "nothing: it takes no %s" % flag)
+        return doe_list(args, doemod)
+    if what == "init" and getattr(args, "from_doe", None):
+        return doe_init_from_doe(args, doemod)
+    if args.target is None:
+        die("qd doe %s needs %s" % (
+            what, "a starting experiment (qd doe init --list names them), "
+            "or NAME --from 'COMMAND {name}'" if what == "init" else
+            "CONFIG.json" if what in ("plan", "check", "run") else
+            "the design's name" if what in ("status", "restore", "analyze",
+                                            "next", "surface") else
+            "the study's name (or the design to start from)"))
     if what == "init" and getattr(args, "from_cmd", None) is not None:
         return doe_init_from(args, doemod)
     for dest, flag in FROM_FLAGS:
+        if dest == "force" and what == "init":
+            continue            # a starting experiment's, too (QD-082)
         if getattr(args, dest, None):
             die("%s is for qd doe init NAME --from 'COMMAND {name}', which "
                 "writes a config for any command" % flag)
     if what == "init":
-        path, cfg = doemod.init(args.target, sets=sets)
+        path, cfg = doemod.init(args.target, sets=sets, force=args.force)
         reps = (cfg.get("settings") or {}).get("block_count") or 1
         lines = ["%s doe -- wrote %s: %s, %s%s" % (
             PROG, path, cfg["settings"]["operation"].replace("_", "-"),
@@ -5423,23 +5450,39 @@ def cmd_doe(args):
         import textwrap
         rows = [[f["name"], " / ".join(f["levels"]), f.get("label", "")]
                 for f in cfg["factors"]]
-        rows += [[k, v, "held fixed"]
+        left, how = doemod.unset_words(cfg, path)
+        unset = dict(left)
+        held = set(s.name for s, _ in doemod.settings_of(cfg)[1])
+        rows += [[k, v, "to give: --set %s=VALUE" % k if k in unset else
+                  "a host setting, held" if k in held else "held fixed"]
                  for k, v in doemod.fixed_of(cfg)]
         lines.extend(render.render_rows(["factor", "levels", "what"], rows,
                                         width=width_of(args), indent="  "))
         wrap = max(40, min(width_of(args) or 80, 100) - 2)
+        meta = cfg.get("metadata") or {}
         for head, text in (
                 ("responses", ", ".join(r["name"] for r in
                                         cfg.get("responses") or [])),
                 ("command", doemod.command_of(cfg)),
-                ("note", (cfg.get("metadata") or {}).get("qd_note") or "")):
+                ("needs", ", ".join(meta.get("qd_needs") or [])),
+                ("changes", meta.get("qd_changes") or ""),
+                ("note", meta.get("qd_note") or "")):
             if text:
                 lines.extend(textwrap.wrap(
                     text, wrap, initial_indent="  %-10s " % head,
                     subsequent_indent=" " * 13, break_on_hyphens=False))
         lines.append("  The reason for each factor and level is its "
                      "description in %s." % path)
-        lines.extend(next_steps([
+        if left:
+            lines.append("  %s %s still to give: qd doe run and check refuse "
+                         "to start until %s." % (
+                             " and ".join(k for k, _ in left),
+                             "is" if len(left) == 1 else "are",
+                             "it is" if len(left) == 1 else "they are"))
+        lines.extend(next_steps(([
+            (how, "give %s" % ", ".join(
+                "%s, %s" % (k, v.strip().strip("<>")) for k, v in left))]
+            if left else []) + [
             ("%s doe plan %s" % (PROG, path), "the points doe lays out"),
             ("%s doe check %s -s hosts.txt" % (PROG, path),
              "is each host ready for them (QD-079)"),
@@ -5463,6 +5506,11 @@ def cmd_doe(args):
         lines.extend(render.render_rows(["point", "block"] + names, rows,
                                         numeric=[0, 1], width=width_of(args),
                                         indent="  "))
+        left, how = doemod.unset_words(cfg, args.target)
+        if left:
+            lines.append("  Still to give before it runs: %s (%s)." % (
+                "; ".join("%s, %s" % (k, v.strip().strip("<>"))
+                          for k, v in left), how))
         lines.extend(next_steps([(
             ("%s doe run %s -s hosts.txt" % (PROG, args.target))
             if doemod.command_of(cfg) else
@@ -5769,6 +5817,258 @@ def doe_init_from(args, doemod):
         ("%s doe analyze %s" % (PROG, name),
          "which settings matter" if goal == "screen" else
          "what moves the response; then %s doe surface %s" % (PROG, name))]))
+    sys.stdout.write(render.page(lines))
+    return 0
+
+
+def doe_list(args, doemod):
+    """qd doe init --list (QD-082): qd's starting experiments, each with
+    what it tunes and what it needs, then doe's own systems templates,
+    factors only, for --from-doe."""
+    import textwrap
+    wrap = max(40, min(width_of(args) or 80, 100) - 2)
+    w = max(len(k) for k, _, _, _, _ in doemod.STARTERS)
+    lines = ["%s doe -- starting experiments: %s doe init NAME writes one, "
+             "every factor, level and response explained" % (PROG, PROG)]
+    for kind, _, _, tunes, needs in doemod.STARTERS:
+        lines.extend(textwrap.wrap(
+            tunes, wrap, initial_indent="  %-*s  " % (w, kind),
+            subsequent_indent=" " * (w + 4), break_on_hyphens=False))
+        # "--set X=Y" kept on one line: a break inside reads as two words
+        lines.extend(x.replace("\0", " ") for x in textwrap.wrap(
+            "needs " + needs.replace("--set ", "--set\0"), wrap,
+            initial_indent=" " * (w + 4), subsequent_indent=" " * (w + 10),
+            break_on_hyphens=False))
+    got = doemod.doe_templates()
+    lines.append("")
+    if got is None:
+        lines.append("doe's own templates are factors and levels to start "
+                     "from (%s doe init NAME --from-doe TEMPLATE --from "
+                     "'COMMAND {factor}'), and doe is not installed here: "
+                     "pip install doehelper (it needs Python 3.10+)" % PROG)
+    else:
+        ours = [t for t in got if t[0] in doemod.SYSTEMS_TEMPLATES]
+        lines.extend(textwrap.wrap(
+            "doe's systems templates -- factors only, give the command: %s "
+            "doe init NAME --from-doe TEMPLATE --from 'COMMAND {factor} "
+            "...'" % PROG, wrap, break_on_hyphens=False))
+        lines.extend(render.render_rows(
+            ["template", "design", "factors", "what"],
+            [[n, d, str(k), t] for n, d, k, t in ours], numeric=[2],
+            width=width_of(args), indent="  "))
+        if len(got) > len(ours):
+            lines.append("  and %d more of doe's, about other things (doe "
+                         "init --list): --from-doe takes any of them"
+                         % (len(got) - len(ours)))
+    lines.extend(next_steps([
+        ("%s doe init tcp --set peer=HOST" % PROG,
+         "write a starting experiment, with the value only you know"),
+        ("%s doe init --from-doe tcp_congestion_control" % PROG,
+         "a doe template's factors, and the command line to give it"),
+        ("%s doe init NAME --from 'CMD {x}' --vary x=1..16" % PROG,
+         "or any command of your own")]))
+    sys.stdout.write(render.page(lines))
+    return 0
+
+
+def doe_init_from_doe(args, doemod):
+    """qd doe init [NAME] --from-doe TEMPLATE --from COMMAND (QD-082): one
+    of doe's templates, its simulation replaced by a real command.  The
+    template's factors, levels, descriptions and responses; its design,
+    unless --goal asks doe suggest for one; a pilot, as --from's, to find
+    the responses' columns.  Without --from, what the template holds and
+    the command line to give it."""
+    import json
+    import math
+    import textwrap
+    template = args.from_doe.strip()
+    name = args.target or template
+    if doemod.design_name({"metadata": {"name": name}}, "") != name:
+        die("qd doe init %s --from-doe: a design's name is lower-case "
+            "letters, digits, '.', '_' and '-' (%s, say)" % (
+                name, doemod.design_name({"metadata": {"name": name}}, "")))
+    if getattr(args, "sets", None):
+        die("--set holds a fixed factor of a ready-made config (qd doe init "
+            "tcp); with --from-doe, --fix NAME=VALUE holds one")
+    for on, flag in ((args.dry_run, "--dry-run"), (args.every, "--every"),
+                     (args.count not in (None, 1), "--count"),
+                     (getattr(args, "like", None), "--like"),
+                     (args.redo, "--redo"), (args.blocks_by, "--blocks-by")):
+        if on:
+            die("qd doe init --from-doe writes a config, running the "
+                "command once only, at its pilot: it takes no %s" % flag)
+    if args.from_cmd is None:
+        for dest, flag in FROM_FLAGS + (("output", "-o"),
+                                        ("budget", "--budget")):
+            if getattr(args, dest, None) not in (None, False, []):
+                die("%s goes with --from: qd doe init --from-doe %s alone "
+                    "shows the template, and writes nothing" % (
+                        flag, template))
+    tcfg, title = doemod.doe_template(template)
+    wrap = max(40, min(width_of(args) or 80, 100) - 2)
+    if args.from_cmd is None:
+        # what the template holds, and the line that would make it a qd
+        # config: a factor each, in braces, where its value goes
+        tf = [doemod.template_factor(f) for f in tcfg.get("factors") or []
+              if isinstance(f, dict) and f.get("name")]
+        lines = ["%s doe -- doe's template %s, \"%s\": %s, %s; factors "
+                 "only, until you give the command" % (
+                     PROG, template, title,
+                     ((tcfg.get("settings") or {}).get("operation") or
+                      "?").replace("_", "-"), plural(len(tf), "factor"))]
+        lines.extend(render.render_rows(
+            ["factor", "levels", "what"],
+            [[f["name"], " / ".join(f["levels"]),
+              (f.get("description") or "") +
+              (" (%s)" % f["unit"] if f.get("unit") else "")]
+             for f in tf] +
+            [[k, str(v), "held fixed (by its simulation)"]
+             for k, v in sorted((tcfg.get("fixed_factors") or {}).items())],
+            width=width_of(args), indent="  ", max_cell=60))
+        for r in tcfg.get("responses") or []:
+            if isinstance(r, dict) and r.get("name"):
+                lines.extend(textwrap.wrap(
+                    "%s, %sd%s%s" % (
+                        r["name"], r.get("optimize", "maximize"),
+                        (" (%s)" % r["unit"]) if r.get("unit") else "",
+                        (": " + r["description"]) if r.get("description")
+                        else ""), wrap, initial_indent="  response   ",
+                    subsequent_indent=" " * 13, break_on_hyphens=False))
+        lines.extend(textwrap.wrap(
+            "Its points run a simulation (%s); give the command that "
+            "measures a point instead, each factor in braces where its "
+            "value goes. A factor the command cannot take: --fix "
+            "NAME=VALUE holds it out of the design. A response's column, "
+            "the number the command prints: --maximize RESPONSE=COLUMN "
+            "(the pilot shows them)." % (
+                (tcfg.get("settings") or {}).get("test_script") or
+                "a script"), wrap, initial_indent="  ",
+            subsequent_indent="  ", break_on_hyphens=False))
+        lines.extend(next_steps([
+            ("%s doe init %s --from-doe %s --from 'COMMAND %s' -s hosts.txt"
+             % (PROG, name, template, " ".join(
+                 "{%s}" % f["name"] for f in tf)),
+             "write %s.json, after one pilot run of it" % name)]))
+        sys.stdout.write(render.page(lines))
+        return 0
+    path = args.output or name + ".json"
+    if os.path.exists(path) and not args.force:
+        die("%s is there already: move it, -o another file, or --force to "
+            "write over it" % path)
+    command = args.from_cmd.strip()
+    if not command:
+        die("--from wants the command a point runs, each factor of %s in "
+            "braces where its value goes" % template)
+    cfg, dropped, unmatched = doemod.from_template(
+        name, template, title, tcfg, command, args.vary, args.fix,
+        args.directions)
+    factors = cfg["factors"]
+    held = (cfg["metadata"].get("qd_settings") or {})
+    if args.goal:
+        doemod.check_goal(factors, args.goal)
+        budget = doemod.BUDGET if args.budget is None else args.budget
+        if budget < 1:
+            die("--budget wants a number of runs above 0")
+        sug = doemod.suggestion(
+            len(factors), budget, args.goal,
+            sum(1 for f in factors if f["type"] == "categorical"))
+        cfg["settings"] = dict({"operation": sug["operation"],
+                                "block_count": 1}, **sug["settings"])
+        cfg["metadata"]["qd_suggest"] = {
+            "goal": args.goal, "doe_goal": dict(doemod.GOALS)[args.goal],
+            "budget": budget, "operation": sug["operation"],
+            "estimated_runs": sug["estimated"],
+            "why": sug["why"] + sug["notes"]}
+    elif args.budget is not None:
+        die("--budget is for --goal: without it the design is %s's own"
+            % template)
+    npoints = len(doemod.points(doemod.generate(cfg, doemod.seed_of(cfg))))
+    found, took, timeout, hosts = None, None, None, None
+    fixed = cfg["fixed_factors"]
+    if not args.no_pilot:
+        hosts = collect(args)
+        host_settings = [f["name"] for f in factors if "qd_setting" in f] + \
+            sorted(held)
+        if host_settings:
+            out("%s doe %s -- the pilot leaves the host's settings as they "
+                "are (%s): qd doe run sets them at each point" % (
+                    PROG, name, ", ".join(host_settings)))
+        pilot, found, took = doe_pilot(args, doemod, name, command, factors,
+                                       fixed, hosts)
+        cfg["metadata"]["qd_pilot"] = pilot
+        if took * 3 > 60 or args.timeout > 60:
+            timeout = max(int(math.ceil(took * 3)), int(args.timeout))
+        names = [c for c, _ in found]
+        bad = [r["column"] for r in cfg["responses"]
+               if r.get("column") and r["column"] not in names]
+        if bad:
+            listed, folded, groups = doemod.fold_columns(names)
+            die("%s %s not a number the pilot found; it found %s%s" % (
+                ", ".join(bad), "is" if len(bad) == 1 else "are",
+                ", ".join(listed or names), (", and %d more in %s" % (
+                    len(folded), ", ".join(groups)))
+                if listed and folded else ""))
+    elif args.timeout > 60:
+        timeout = int(args.timeout)
+    if timeout:
+        cfg["metadata"]["qd_timeout"] = timeout
+    write_text(path, json.dumps(cfg, indent=2) + "\n")
+    lines = ["%s doe -- wrote %s: %s, %s, %s, from doe's template %s "
+             "(\"%s\")" % (
+                 PROG, path, cfg["settings"]["operation"].replace("_", "-"),
+                 plural(len(factors), "factor"), plural(npoints, "point"),
+                 template, title)]
+    rows = [[f["name"], " / ".join(f["levels"]),
+             ("a sysctl" if "qd_setting" in f else
+              "from --vary" if "(--vary" in f.get("description", "") or
+              "Levels from --vary" in f.get("description", "") else
+              "the template's") + (", %s" % f["unit"] if f.get("unit")
+                                   else "")]
+            for f in factors]
+    rows += [[k, v, "a sysctl, held fixed" if k in held else "held fixed"]
+             for k, v in sorted(fixed.items())]
+    lines.extend(render.render_rows(["factor", "levels", "what"], rows,
+                                    width=width_of(args), indent="  "))
+    said = []
+    if dropped:
+        said.append(("left out", "; ".join(
+            "%s=%s (%s)" % d for d in dropped)))
+    said.append(("design", "%s%s" % (
+        cfg["settings"]["operation"].replace("_", " "),
+        (", doe suggest's choice for --goal %s" % args.goal) if args.goal
+        else ", %s's own" % template)))
+    said.append(("response", "; ".join(
+        "%s, %sd, %s" % (r["name"], r.get("optimize", "maximize"),
+                         ("column %s" % r["column"]) if r.get("column")
+                         else "no column yet")
+        for r in cfg["responses"]) or "none"))
+    if took is not None:
+        said.append(("pilot", "%.2f s on %s" % (took, pilot["host"])))
+    said.append(("command", command))
+    for head, text in said:
+        lines.extend(textwrap.wrap(
+            text, wrap, initial_indent="  %-10s " % head,
+            subsequent_indent=" " * 13, break_on_hyphens=False))
+    tips = []
+    if unmatched:
+        lines.extend(textwrap.wrap(
+            "%s %s no column yet: qd reads a response from a column of the "
+            "filed run, and %s's are its simulation's names.%s" % (
+                ", ".join(unmatched),
+                "has" if len(unmatched) == 1 else "have", template,
+                (" The pilot found %s." % ", ".join(
+                    doemod.fold_columns([c for c, _ in found])[0] or
+                    [c for c, _ in found])) if found else ""),
+            wrap, initial_indent="  ", subsequent_indent="  ",
+            break_on_hyphens=False))
+        tips.append(("%s doe init %s --from-doe %s --from ... --maximize "
+                     "%s=COLUMN --force" % (PROG, name, template,
+                                            unmatched[0]),
+                     "give each its column (or edit %s)" % path))
+    tips += [("%s doe plan %s" % (PROG, path), "the points doe lays out"),
+             ("%s doe run %s -s hosts.txt" % (PROG, path),
+              "measure them, the command at each")]
+    lines.extend(next_steps(tips))
     sys.stdout.write(render.page(lines))
     return 0
 
@@ -6661,6 +6961,20 @@ def doe_report_lines(doemod, report, args, column=None):
     return lines
 
 
+def refuse_unset(doemod, cfg, path, template, action):
+    """Refused, before anything runs: a fixed factor still <...> (QD-082)
+    that the command or a host setting would use -- the peer, the NIC, the
+    file only the user knows."""
+    left = [(k, v) for k, v in doemod.unset_fixed(cfg)
+            if k in doemod.names_used(cfg, template)]
+    if left:
+        die("qd doe %s %s: %s %s not given yet (%s): %s" % (
+            action, path, " and ".join(k for k, _ in left),
+            "is" if len(left) == 1 else "are",
+            "; ".join("%s is %s" % (k, v.strip()) for k, v in left),
+            doemod.unset_words(cfg, path, left)[1]))
+
+
 def doe_run(args, st, doemod):
     from . import split as splitmod
     cmd = strip_dashes(args.command)
@@ -6674,6 +6988,7 @@ def doe_run(args, st, doemod):
         die("a design runs a command with its factors in braces: %s doe run "
             "CONFIG -s hosts -- 'iperf3 -c peer -P {streams}' (or the "
             "config's metadata.qd_command)" % PROG)
+    refuse_unset(doemod, cfg, args.target, template, args.action)
     name = doemod.design_name(cfg, args.target, args.name)
     need = doemod.timeout_of(cfg)
     if need and need > args.timeout:
@@ -8061,6 +8376,9 @@ HINTS = [
     ("Larger jobs", "Which of fio's settings matter on this drive?",
      "qd doe init fio; qd doe run fio-screen.json -s hosts.txt; "
      "qd doe analyze fio-screen"),
+    ("Larger jobs", "A ready-made experiment on TCP, a NIC, the CPU, memory",
+     "qd doe init --list; qd doe init tcp --set peer=HOST; "
+     "qd doe run tcp-screen.json -s hosts.txt --sudo"),
     ("Larger jobs", "Where is the best setting, and is it inside the region?",
      "qd doe surface FOLLOWUP -c read_iops --report; qd web"),
     ("Larger jobs", "Run the rounds until the best fio settings are found",
@@ -9061,9 +9379,9 @@ def build_parser():
                     choices=["init", "plan", "check", "run", "status",
                              "restore", "analyze", "next", "surface",
                              "optimize"])
-    sp.add_argument("target", metavar="CONFIG|NAME",
-                    help="init: a starting config (fio, fio-drives), or "
-                    "with --from the new design's name; "
+    sp.add_argument("target", metavar="CONFIG|NAME", nargs="?",
+                    help="init: a starting experiment (--list names them), "
+                    "or with --from or --from-doe the new design's name; "
                     "plan/check/run: a doe "
                     "config; status: a design's or a study's name; "
                     "restore: the design's; "
@@ -9081,6 +9399,14 @@ def build_parser():
                     help="init NAME: a config for any command, its "
                     "settings as {name}s ('iperf3 -c peer -P {streams}'); "
                     "writes NAME.json")
+    sp.add_argument("--list", action="store_true", dest="list_starters",
+                    help="init: the starting experiments, what each tunes "
+                    "and needs, and doe's systems templates")
+    sp.add_argument("--from-doe", dest="from_doe", metavar="TEMPLATE",
+                    help="init [NAME]: one of doe's templates (doe init "
+                    "--list), its factors, levels and responses, with "
+                    "--from's command in place of its simulation; without "
+                    "--from, what it holds")
     sp.add_argument("--vary", action="append", metavar="NAME=LOW..HIGH",
                     help="init --from: {NAME} varies over a range of numbers, "
                     "or over choices (NAME=a,b,c); once for each")
@@ -9094,7 +9420,9 @@ def build_parser():
     sp.add_argument("--maximize", action="append", dest="directions",
                     type=lambda c: ("maximize", c), metavar="COL",
                     help="init --from: the response, a column the pilot "
-                    "found, and higher is better (else it asks)")
+                    "found, and higher is better (else it asks); with "
+                    "--from-doe, RESPONSE=COL gives a template's response "
+                    "its column")
     sp.add_argument("--minimize", action="append", dest="directions",
                     type=lambda c: ("minimize", c), metavar="COL",
                     help="init --from: the response, lower is better")
@@ -9104,7 +9432,7 @@ def build_parser():
                     "to find the response's column); needs --maximize or "
                     "--minimize")
     sp.add_argument("--force", action="store_true",
-                    help="init --from: write over a NAME.json already there")
+                    help="init: write over a config already there")
     sp.add_argument("--seed", type=int, help="doe's run-order seed")
     sp.add_argument("--blocks-by", metavar="ATTR",
                     help="run the design's blocks on host groups by ATTR")

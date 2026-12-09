@@ -1,0 +1,38 @@
+WARNING: Both event and time limits are disabled, running an endless test
+sysbench 1.0.20 (using system LuaJIT 2.1.0-beta3)
+
+Running the test with following options:
+Number of threads: 1
+Initializing random number generator from current time
+
+
+Running memory speed test with the following options:
+  block size: 4096KiB
+  total size: 1024MiB
+  operation: write
+  scope: global
+
+Initializing worker threads...
+
+Threads started!
+
+Total operations: 256 ( 4166.30 per second)
+
+1024.00 MiB transferred (16665.20 MiB/sec)
+
+
+General statistics:
+    total time:                          0.0594s
+    total number of events:              256
+
+Latency (ms):
+         min:                                    0.20
+         avg:                                    0.23
+         max:                                    0.70
+         95th percentile:                        0.28
+         sum:                                   58.37
+
+Threads fairness:
+    events (avg/stddev):           256.0000/0.00
+    execution time (avg/stddev):   0.0584/0.00
+

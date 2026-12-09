@@ -46,6 +46,11 @@ for a fleet of Linux boxes:
    you the command line that uses them, on one drive or on every drive
    of every host, per drive model:
    [a fio tuning study, start to finish](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/fio-study.md).
+   `qd doe init --list` offers
+   [ready-made experiments](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/larger-jobs.md#ready-made-experiments-qd-doe-init---list)
+   on TCP's settings, a NIC's ring and coalescing, the CPU's frequency,
+   huge pages and a drive's tail latency, and starts from doe's own
+   templates.
 5. **Reads any of it back, any way you like.** Statistics, value counts
    (who agrees and who doesn't), histograms, robust outliers, group-bys,
    pivots, trends, diffs between two runs and comparisons of many. You can
