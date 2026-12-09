@@ -40,18 +40,25 @@ usage() { sed -n '5,25p' run_tests.sh | sed 's/^# \{0,1\}//'; }
 # the longest first, so the longest is not left to begin last, and how
 # --shard deals them out.  A suite not listed counts as UNLISTED seconds
 # until it is (tests/test_runner.sh fails until it is).  The output is in
-# name order whatever this says.  Measured in CI on 2026-11-23
-# (quarterdeck#77's run, QD-075), as QD-024 first measured them: each
-# suite's seconds in each of the eight jobs that run the suite (Python 3.9
-# to 3.13, Python 3.6, provost 2.1.0 and the store check), four at a time,
-# its parts added up, then the mean of the eight.  The figures before were
-# a mix of CI's and this machine's, scaled, and had drifted: survey was
-# 160 and took 447, and provost 2.1.0's third share took 18 minutes while
-# its first two took 12.  doe_drives (QD-073) came after, measured the
-# same way on quarterdeck#78's run: 416 to 789 s in seven jobs, 2147 on
-# provost 2.1.0, the mean 748.  A run's last line, `seconds:`, gives
-# every suite's, to measure them again from.
-TIMES="demo:323 doe:183 doe_fio:134 doe_next:230 doe_surface:248 peers:146 web:158 via:198 run:209 xstore:27 local:102 compare:85 ask:59 probe:138 operator:57 report:44 campaign:63 rm:20 do:53 remote:48 preamble:68 view:43 changes:105 pacing:93 store:36 stop:33 policy:40 read:20 join:28 ssh:34 export:18 runner:29 split:13 diff:18 check:51 analyze:3 cleanup:2 concepts:2 help:12 coverage:26 odd:48 again:92 survey:447 setup:14 saved:40 study:90 doe_optimize:610 fio_study:291 doe_drives:748"
+# name order whatever this says.  Measured in CI on 2026-12-08 (QD-079),
+# as QD-024 first measured them: each suite's seconds in each kind of job
+# that runs the suite, its parts added up, then the mean of the kinds.
+# Since QD-076 there are four: Python 3.9, 3.13 and 3.6, from
+# quarterdeck#81's run, and provost 2.1.0, which runs on main only, from
+# main's run at 0.52.1, with the three suites QD-079 lengthened (fio_study
+# 1.77, doe_fio 1.46, doe_next 1.09 times, as they grew in the other
+# three) scaled to match.  The figures before (quarterdeck#77's run, then
+# QD-073's and QD-079's additions) dealt provost 2.1.0's third share 23.8
+# minutes of its 25 on main, and with QD-079's longer suites would have
+# dealt it 25.4; these deal its longest 22.6, and 3.13's longest 9.4 of
+# 15 (each share's seconds over 3.9, the four cores' measured speed-up),
+# at the speed of the runs measured.  A runner's speed varies: on
+# quarterdeck#81's next run every 3.13 suite took about a third longer,
+# and its longest share 12.1 minutes, where the old figures' longest
+# would have taken about 15.
+# A run's last line, `seconds:`, gives every suite's, to measure them
+# again from.
+TIMES="demo:420 doe:245 doe_fio:260 doe_next:441 doe_surface:276 peers:144 web:185 via:210 run:218 xstore:27 local:113 compare:93 ask:70 probe:181 operator:78 report:34 campaign:57 rm:23 do:57 remote:39 preamble:78 view:26 changes:110 pacing:110 store:34 stop:34 policy:32 read:20 join:24 ssh:44 export:20 runner:28 split:14 diff:14 check:93 analyze:4 cleanup:2 concepts:2 help:11 coverage:32 odd:64 again:78 survey:444 setup:18 saved:50 study:104 doe_optimize:789 fio_study:543 doe_drives:963 doe_check:61"
 UNLISTED=30
 
 # With --shard K/N, a suite listed here is split into that many parts (or

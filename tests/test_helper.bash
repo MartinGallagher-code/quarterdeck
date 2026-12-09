@@ -32,6 +32,8 @@
 #   stand_in_fio            a fio whose JSON answer is a known function of
 #                           its options (FIO_FAIL=TEXT: fails, as fio does,
 #                           when its arguments contain TEXT)
+#   stand_in_host_tools     dd and df for qd doe check (FAKE_NO_DIRECT,
+#                           FAKE_DF_AVAIL_KIB)
 #   path_without CMD...     this PATH without those commands
 #   nojq_path               this PATH without jq, for provost's own readers
 #   no_store_check DIR...   leave these stores out of QD_STORE_CHECK
@@ -1223,6 +1225,13 @@ EOF
 # TEXT, its JSON printed all the same, every figure 0 -- as fio does.
 # FIO_INTERRUPT=N:PIDFILE (with FIO_PEAK): the Nth call sends SIGINT to
 # the process whose id is in PIDFILE, as Ctrl-C would.
+# For qd doe check (QD-079), as fio 3.36 answers: --version; --parse-only
+# refuses an rw or an ioengine it does not know, and nothing else (it
+# takes --numjobs=4.5); FIO_NO_ENGINE=E,E: engines not built in, refused
+# by the parse and the run; FIO_ENGINE_DENIED=E: built in, but the
+# kernel refuses it when a job starts (kernel.io_uring_disabled=2);
+# FIO_NO_PARSE_ONLY=1: a fio without --parse-only.  A job named qd-check
+# writes its 4 KiB to its file, as fio would.
 stand_in_fio() {
     cat > "$FAKE_BIN/fio" <<'EOF'
 #!/usr/bin/env python3
@@ -1232,6 +1241,40 @@ for x in sys.argv[1:]:
     if x.startswith("--"):
         k, _, v = x[2:].partition("=")
         o[k] = v
+if sys.argv[1:] == ["--version"]:
+    print("fio-3.36")
+    sys.exit(0)
+missing = set(e for e in os.environ.get("FIO_NO_ENGINE", "").split(",") if e)
+denied = set(e for e in os.environ.get("FIO_ENGINE_DENIED", "").split(",") if e)
+engine = o.get("ioengine", "psync")
+known = ("libaio", "io_uring", "psync", "sync", "pvsync", "pvsync2", "posixaio",
+         "mmap", "null")
+if "parse-only" in o:
+    if os.environ.get("FIO_NO_PARSE_ONLY"):
+        sys.stderr.write("fio: unrecognized option '--parse-only'\n")
+        sys.exit(1)
+    if o.get("rw", "read") not in ("read", "write", "trim", "randread",
+                                   "randwrite", "randtrim", "rw", "readwrite",
+                                   "randrw", "trimwrite", "randtrimwrite"):
+        print("fio: failed parsing rw=%s" % o["rw"])
+        print("        valid values: read       Sequential read")
+        sys.exit(1)
+    if engine in missing or engine not in known:
+        print("fio: engine %s not loadable" % engine)
+        print("fio: failed to load engine")
+        sys.exit(1)
+    sys.exit(0)
+if engine in missing:
+    sys.stderr.write("fio: engine %s not loadable\nfio: failed to load engine\n"
+                     % engine)
+    sys.exit(1)
+if engine in denied:
+    print("fio: pid=4242, err=1/file:engines/%s.c:1049, func=io_queue_init, "
+          "error=Operation not permitted" % engine)
+    sys.exit(1)
+if o.get("name") == "qd-check" and o.get("filename"):
+    with open(o["filename"], "r+b" if os.path.exists(o["filename"]) else "wb") as f:
+        f.write(b"\0" * 4096)
 def num(k, d):
     v = o.get(k, d).lower().rstrip("kib")
     return float(v)
@@ -1305,6 +1348,47 @@ if err:
 EOF
     chmod +x "$FAKE_BIN/fio"
     export PATH="$FAKE_BIN:$PATH"
+}
+
+# dd and df on the "hosts" (the fake ssh runs them here), for qd doe
+# check (QD-079): dd as GNU's,
+# but FAKE_NO_DIRECT=1 refuses oflag=direct as a filesystem without
+# O_DIRECT does, and every call is logged; df -Pk[T] answers
+# FAKE_DF_AVAIL_KIB free, where it is set
+stand_in_host_tools() {
+    local real_dd real_df
+    real_dd="$(command -v dd)"
+    real_df="$(command -v df)"
+    cat > "$FAKE_BIN/dd" <<EOF
+#!/usr/bin/env bash
+printf 'dd %s\n' "\$*" >> "$TEST_TMPDIR/dd.log"
+args=()
+direct=0
+of=""
+for a in "\$@"; do
+    case "\$a" in
+        oflag=direct) direct=1; continue ;;
+        of=*) of="\${a#of=}" ;;
+    esac
+    args+=("\$a")
+done
+if [ "\$direct" = 1 ] && [ -n "\${FAKE_NO_DIRECT:-}" ]; then
+    echo "dd: failed to open '\$of': Invalid argument" >&2
+    exit 1
+fi
+exec "$real_dd" "\${args[@]}"
+EOF
+    cat > "$FAKE_BIN/df" <<EOF
+#!/usr/bin/env bash
+[ -n "\${FAKE_DF_AVAIL_KIB:-}" ] || exec "$real_df" "\$@"
+case " \$* " in
+    *T*) echo "Filesystem     Type 1024-blocks      Used Available Capacity Mounted on"
+         echo "/dev/fake0     ext4   209715200 1000 \$FAKE_DF_AVAIL_KIB 1% /srv/fake" ;;
+    *)   echo "Filesystem     1024-blocks      Used Available Capacity Mounted on"
+         echo "/dev/fake0       209715200 1000 \$FAKE_DF_AVAIL_KIB 1% /srv/fake" ;;
+esac
+EOF
+    chmod +x "$FAKE_BIN/dd" "$FAKE_BIN/df"
 }
 
 # -- a response surface design -----------------------------------------------

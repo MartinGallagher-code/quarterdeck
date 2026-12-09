@@ -23,13 +23,15 @@ screen() {
         fake_host "$h"
         echo "$h" >> hosts.txt
     done
-    qd doe init fio > /dev/null
-    sed -i.bak "s#/mnt/DRIVE/qd-fio.dat#/srv/scratch/qd-fio.dat#" fio-screen.json
+    qd doe init fio --set filename=/srv/scratch/qd-fio.dat > /dev/null
     qdf doe run fio-screen.json -s hosts.txt -q > /dev/null
 }
 
 # the screen, as the stand-in doe lays it out: on host a, or on a and b
 screened() { stand_in_doe; screen "$@"; }
+
+# qd doe plan's table, its spaces squeezed
+flat_plan() { tr -s ' ' < plan.out; }
 
 # a key of the follow-up config, as JSON
 cfg() { "$PY" -c 'import json,sys; c = json.load(open(sys.argv[1])); exec("print(json.dumps(" + sys.argv[2] + ", sort_keys=True))")' "$1" "$2"; }
@@ -93,7 +95,8 @@ t_held_factors_at_their_better_level() {
     # every point of the follow-up ran with the held levels
     n="$(grep -c -- '--rw=rw .*--ioengine=io_uring --direct=0' "$FAKE_SSH_LOG")"
     [ "$n" -ge 15 ] || fail "the held levels were not in the follow-up's commands ($n)"
-    assert_eq "$(grep -c -- '--rwmixread=30 --bs=' "$FAKE_SSH_LOG")" "$((15 + 4))"
+    # the follow-up's 15, and the screen's 4 settings at 30, each run twice
+    assert_eq "$(grep -c -- '--rwmixread=30 --bs=' "$FAKE_SSH_LOG")" "$((15 + 2 * 4))"
 }
 
 # a categorical factor is never varied: held at its better level, and said
@@ -224,7 +227,16 @@ t_with_the_real_doe() {
     assert_eq "$(cfg fio-screen-read-iops-ccd.json '[x["name"] for x in c["factors"]]')" '["iodepth", "bs"]'
     qd doe next fio-screen -c read_lat_p99 --factors iodepth,bs,numjobs -o bbd.json > out
     assert_contains "$(cat out)" "box-behnken on 3 factors, 15 points"
-    assert_contains "$(cat out)" "iodepth's middle level is 16.5"
+    # doe 0.5.4 (DOE-005) keeps a whole-number factor whole: Box-Behnken's
+    # middle of 1..32 is 16, and qd has nothing to warn of.  Before it, the
+    # middle was 16.5, and qd said so.  Whichever doe is installed
+    qd doe plan bbd.json > plan.out
+    if grep -qE '(^| )[0-9]+\.5( |$)' plan.out; then
+        assert_contains "$(cat out)" "iodepth's middle level is 16.5"
+    else
+        assert_not_contains "$(cat out)" "middle level is"
+        assert_contains "$(flat_plan)" " 16 "
+    fi
     qdf_rc doe run fio-screen-read-iops-ccd.json --like fio-screen -q > out
     assert_status "$QD_RC" 0
     assert_contains "$(cat out)" "16 of 16 points measured"

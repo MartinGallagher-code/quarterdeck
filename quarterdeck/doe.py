@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 """Designed experiments on a fleet: doe designs and analyses, qd measures.
 
-    qd doe init fio                          a starting config: fio's screen
+    qd doe init fio --set filename=FILE      a starting config: fio's screen
     qd doe plan CONFIG.json                  the design doe makes of it
+    qd doe check CONFIG.json -s hosts.txt    is each host ready to run it
     qd doe run CONFIG.json -s hosts.txt -- 'iperf3 -c peer -P {streams}'
     qd doe status NAME                       which points are measured
     qd doe analyze NAME -c COLUMN[,COL...]   doe's effects, ANOVA, power
@@ -876,9 +877,9 @@ def follow_up(screen, row, cfg, rname, column, optimize, varied, held,
 
 def between(matrix, varied):
     """[(factor, level)]: a level the design lays out between a factor's
-    two whole-number levels that is not a whole number itself (Box-Behnken
-    puts 1..32's middle at 16.5), which a tool counting jobs or I/Os
-    cannot take."""
+    two whole-number levels that is not a whole number itself (doe
+    before 0.5.4 put a Box-Behnken's middle of 1..32 at 16.5, DOE-005),
+    which a tool counting jobs or I/Os cannot take."""
     out = []
     for f in varied:
         try:
@@ -950,15 +951,22 @@ FIO_SCREEN = {
         "name": "fio-screen",
         "description": "Plackett-Burman screen of fio's parameters on one "
                        "drive of one host (QD-067): which of them move "
-                       "IOPS, bandwidth and latency most.",
+                       "IOPS, bandwidth and latency most. Run twice "
+                       "(block_count 2, QD-079): the second pass gives doe "
+                       "a measure of run-to-run noise, so its ANOVA has "
+                       "p-values, and its block term shows a drive that "
+                       "changed between the passes (an SSD's write cache "
+                       "filling, or heat).",
         "qd_command": FIO_COMMAND,
         # one point is the 10 s ramp and the 60 s run, plus fio's start
         # and the file's laying out: past qd's 60 s default --timeout
         "qd_timeout": 180,
-        "qd_note": "Set fixed_factors.filename to a file on the drive under "
-                   "test before the first run. A /dev path writes the raw "
-                   "device and destroys what is on it: qd doe run refuses "
-                   "it without --yes.",
+        "qd_note": "fixed_factors.filename is the file fio writes: a file "
+                   "on the drive under test, named before the first run "
+                   "(qd doe init fio --set filename=/mnt/nvme1/qd-fio.dat "
+                   "names it). A /dev path writes the raw device and "
+                   "destroys what is on it: qd doe run refuses it without "
+                   "--yes.",
     },
     "factors": [
         {"name": "bs", "label": "block size",
@@ -1037,7 +1045,7 @@ FIO_SCREEN = {
          "column": "jobs.0.write.clat_ns.percentile.99.000000",
          "optimize": "minimize", "unit": "ns"},
     ],
-    "settings": {"operation": "plackett_burman", "block_count": 1},
+    "settings": {"operation": "plackett_burman", "block_count": 2},
 }
 
 # QD-073: the same screen on every drive of every host.  The drives are
@@ -1048,7 +1056,11 @@ FIO_DRIVES_SCREEN["metadata"].update({
     "name": "fio-drives-screen",
     "description": "Plackett-Burman screen of fio's parameters on every "
                    "drive of every host (QD-073): which of them move IOPS, "
-                   "bandwidth and latency most, per drive model.",
+                   "bandwidth and latency most, per drive model. Run "
+                   "once (QD-079): a model's drives measure each point "
+                   "again, so qd doe analyze --block drive gives doe its "
+                   "noise, and every drive run twice would double a "
+                   "fleet's time.",
     "qd_command": FIO_COMMAND.replace("{filename}", "{drive}"),
     "qd_note": "Name each host's drives on its host line: node01 "
                "drives=/srv/nvme0/qd-fio.dat,/srv/nvme1/qd-fio.dat "
@@ -1058,20 +1070,38 @@ FIO_DRIVES_SCREEN["metadata"].update({
                "refuses it without --yes. One drive at a time on each host "
                "by default; --drives-together runs a host's drives at once."})
 del FIO_DRIVES_SCREEN["fixed_factors"]["filename"]
+FIO_DRIVES_SCREEN["settings"]["block_count"] = 1
 
 EXAMPLES = {"fio": ("fio-screen.json", FIO_SCREEN),
             "fio-drives": ("fio-drives-screen.json", FIO_DRIVES_SCREEN)}
 
 
-def init(kind, path=None):
+def init(kind, path=None, sets=()):
     """Write the starting config `kind` (EXAMPLES) to path (its own name in
-    this directory by default); returns (path, config)."""
+    this directory by default); returns (path, config).  sets, [(name,
+    value)] from --set (QD-079), holds those fixed factors at those values
+    in what is written, so the config needs no editing by hand: the file
+    on the drive under test, a smaller size."""
     if kind not in EXAMPLES:
         die("no starting config %r: %s" % (kind, ", ".join(sorted(EXAMPLES))))
     default, cfg = EXAMPLES[kind]
     path = path or default
     if os.path.exists(path):
         die("%s is there already: move it, or edit it" % path)
+    cfg = json.loads(json.dumps(cfg))
+    fixed = cfg.get("fixed_factors") or {}
+    varied = [f.get("name") for f in cfg.get("factors") or []]
+    for name, value in sets or ():
+        if name in varied:
+            die("--set %s: the %s design varies %s (its levels are in the "
+                "config's factors): --set holds a fixed factor, one of %s"
+                % (name, kind, name, ", ".join(sorted(fixed)) or "none"))
+        if name not in fixed:
+            die("--set %s: the %s design holds no %s fixed; it holds %s%s"
+                % (name, kind, name, ", ".join(sorted(fixed)) or "none",
+                   "; its drives' files are each host's drives= (the "
+                   "config's qd_note)" if name == "filename" else ""))
+        fixed[name] = value
     write_text(path, json.dumps(cfg, indent=2) + "\n")
     return path, cfg
 

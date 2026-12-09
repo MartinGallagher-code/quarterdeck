@@ -148,6 +148,9 @@ c = json.load(open("fio-drives-screen.json"))
 assert "--filename={drive}" in c["metadata"]["qd_command"], c["metadata"]
 assert "filename" not in c["fixed_factors"], c["fixed_factors"]
 assert c["metadata"]["name"] == "fio-drives-screen"
+# run once, not twice as fio's own screen is (QD-079): a model's drives
+# measure each point again, and --block drive gives doe that noise
+assert c["settings"]["block_count"] == 1, c["settings"]
 EOF
 }
 
@@ -362,8 +365,9 @@ t_refusals() {
     qdf_rc doe run fio-screen.json -s hosts.txt -q > out 2> err
     assert_status "$QD_RC" 0
     assert_contains "$(flat err)" "h1, h2 name drives (drives=), but the command has no {drive}: each host runs it once"
-    assert_eq "$(grep -c ': 2/2 ok' out)" "8"
-    assert_eq "$(wc -l < "$FAKE_BIN/fio-log" | tr -d ' ')" "16"
+    # fio's own screen: 8 settings, each run twice (QD-079), on 2 hosts
+    assert_eq "$(grep -c ': 2/2 ok' out)" "16"
+    assert_eq "$(wc -l < "$FAKE_BIN/fio-log" | tr -d ' ')" "32"
     rm "$FAKE_BIN/fio-log"
     # the models do not match the drives; a file the shell would split
     printf 'h1 drives=/srv/a,/srv/b drive_model=X,Y,Z\n' > bad.txt

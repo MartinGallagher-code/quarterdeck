@@ -215,6 +215,7 @@ such a machine, run one worker per store, or switch the machine to GNU's
 
 ```bash
 qd doe plan iperf.json                      # the design doe makes: points, blocks, levels
+qd doe check fio-screen.json -s hosts.txt   # is each host ready: fio, room for the file, O_DIRECT, engines
 qd doe run iperf.json -s hosts.txt -- 'iperf3 -c peer -P {streams} -w {window}'
 qd doe status iperf                         # which points are measured
 qd doe analyze iperf -c mbps                # doe's main effects, interactions, ANOVA, power
@@ -279,6 +280,44 @@ and the next run, dry or real, takes it as it now is. Once a design has
 run, a dry run of it shows the points left to measure, and is refused
 just as a real run is if the command or the fixed factors have changed.
 
+**Checking the hosts before the first point: `qd doe check`.** `qd doe
+check CONFIG -s hosts.txt` (or `--like DESIGN`, and every flag `qd doe
+run` takes) asks each host, and each drive with `drives=`, whether it can
+run the points a real run would measure, and says how to fix what it
+cannot. It makes the same checks first as a run (a `/dev/` file is
+refused without `--yes`), then runs one small shell script a host or
+drive, one ssh each:
+
+- **the command's program**, on the PATH a non-interactive ssh session
+  has, with fio's version;
+- for a fio command, **the test file's directory**, its filesystem, and
+  **the free space** against `--size` (less what of the file is there
+  already: fio reuses it);
+- **O_DIRECT**, with a 4 KiB `dd oflag=direct`, when `direct=1` is a
+  level;
+- **every ioengine among the levels**, each with a 4 KiB fio job. This
+  is what finds an io_uring that the kernel refuses
+  (`kernel.io_uring_disabled`), which fio's parse lets through;
+- **every point's command through `fio --parse-only`** (once where
+  points share a command, as a design run twice does), which runs and
+  opens nothing.
+
+The 4 KiB writes go to one scratch file beside the test file, which is
+removed. The test file itself is never written, a device never at all,
+and nothing is filed. qd also checks the design itself:
+
+- **A whole-number factor at a level that is not one**, such as the
+  middle of a Box-Behnken on 1..32 from a doe older than 0.5.4, 16.5
+  (DOE-005), is refused. fio
+  3.36's parse takes `--numjobs=4.5` and runs 4 jobs, and reads
+  `--bs=4.5k` as 4 bytes, while the point is filed at the level given.
+- **A point longer than `--timeout`** is refused, since qd would stop it
+  part way.
+
+The check says how long the points take (`--ramp_time` and `--runtime`
+a point). It exits 0 when every host is ready, and 1 otherwise, with a
+fix for each problem. `--dry-run` prints the check's own command.
+
 **Seeing the effects.** `--report` lets doe make its plots (Pareto, main
 effects, half-normal, response surfaces where it fits one) and its HTML
 report, and keeps them with the results and config that made them: in
@@ -302,21 +341,27 @@ a tuning study: a central composite or Box-Behnken follow-up on the few
 that matter comes after, with `qd doe next`, below):
 
 ```bash
-qd doe init fio                              # writes fio-screen.json
-$EDITOR fio-screen.json                      # fixed_factors.filename: a file on the drive
-qd doe plan fio-screen.json                  # the 8 points doe lays out
+qd doe init fio --set filename=/mnt/nvme1/qd-fio.dat   # writes fio-screen.json
+qd doe plan fio-screen.json                  # the 16 points doe lays out: 8, twice
 echo db07 > host.txt                         # one host
 qd doe run fio-screen.json -s host.txt --dry-run   # each point's fio command; runs and files nothing
-qd doe run fio-screen.json -s host.txt       # about 10 minutes: 8 x (60 s + 10 s ramp)
+qd doe run fio-screen.json -s host.txt       # about 19 minutes: 16 x (60 s + 10 s ramp)
 qd doe analyze fio-screen                    # what moves each response
 ```
+
+`--set NAME=VALUE` holds a fixed factor at a value of your own in the
+file `qd doe init` writes: `filename`, the file fio writes on the drive
+under test, and `size=4G` for a drive with less room. It refuses a
+factor the design varies, and a name it does not hold. Leave out `-s
+host.txt` to run on the machine qd runs on (`--via local`, no ssh).
 
 A point runs past qd's 60 s default `--timeout`, so the config's
 `metadata.qd_timeout` (180) raises it for `qd doe run`, which says so. A
 longer `--timeout` given is kept.
 
 `fio-screen.json` is a Plackett-Burman design of seven fio parameters at
-two levels each, eight points. It is a **proposal, for the owner to
+two levels each, eight points, each run twice (`settings.block_count`
+2, QD-079): 16 points in two blocks. It is a **proposal, for the owner to
 approve or change before the first real run**; the reason for each
 factor is its `description` in the file:
 
@@ -371,12 +416,18 @@ analyses only some.
 
 Read it knowing what a screen is:
 
-- **Eight points for seven factors leaves nothing over**: no estimate of
-  noise, so every point counts. A point that failed (fio exits non-zero;
-  qd files its JSON, zeros and all, beside a status that is not ok) is
-  left out of every response, never counted as 0, but one lost point of
-  eight biases every effect: run `qd doe run` again, and only the failed
-  points are measured again, before analysing.
+- **Eight settings for seven factors leave nothing over**, so the
+  screen runs each twice. The second pass is doe's measure of the
+  drive's run-to-run noise: its ANOVA gives each factor an F and a
+  p-value (one under 0.05 moves the response by more than the noise),
+  and its `Block` row tests the passes against each other, so a drive
+  that changed between them (a write cache filling, heat) shows. Run
+  once (`block_count` 1, 8 points) the ANOVA has no p-values. A point
+  that failed (fio exits non-zero; qd files its JSON, zeros and all,
+  beside a status that is not ok) is left out of every response, never
+  counted as 0, but a lost point biases every effect: run `qd doe run`
+  again, and only the failed points are measured again, before
+  analysing.
 - **A main effect here may be an interaction**: Plackett-Burman's main
   effects are partly aliased with two-factor interactions (doe prints the
   alias structure). `libaio` is only asynchronous with `direct=1`, and
@@ -395,7 +446,8 @@ Read it knowing what a screen is:
   run`.
 - A config made by `qd doe init` is yours: edit levels, drop a factor,
   add one (doe sizes the Plackett-Burman design to the factor count; 8
-  to 11 factors make 12 points), then `qd doe plan` it again.
+  to 11 factors make 12 settings, 24 points run twice), then `qd doe
+  plan` it again.
 
 ### The follow-up: `qd doe next` and `qd doe run --like`
 
@@ -443,11 +495,12 @@ effects, as `analyze` ranks them) and writes the follow-up's config:
   screen's best corner: the follow-up measures the region the screen
   measured, with middle levels. Moving the region is a judgement, so it
   is yours: edit the levels in the config, and `qd doe plan` it again.
-  Box-Behnken puts a middle level at the mean of the two (1 and 32 make
-  16.5), which a count such as `iodepth` or `numjobs` cannot take; qd
-  warns, and making the two levels sum to an even number (2 and 32)
-  fixes it. (doe's central composite rounds whole-number factors; its
-  Box-Behnken does not.)
+  A doe older than 0.5.4 puts a Box-Behnken's middle level at the mean
+  of the two (1 and 32 make 16.5), which a count such as `iodepth` or
+  `numjobs` cannot take; qd warns, and upgrading doe, or making the two
+  levels sum to an even number (2 and 32), fixes it. (doehelper 0.5.4
+  rounds whole-number factors in both designs, DOE-005; its central
+  composite always did.)
 - The config keeps the screen's command and responses, and names the
   study it belongs to (`metadata.qd_study`, the screen's own name or its
   study) and what it follows (`metadata.qd_follows`). `-o FILE` names
@@ -852,7 +905,11 @@ the point.
   observation of its own, in a block of its own, so doe's ANOVA takes
   the differences between them out as a Block row before it judges the
   factors. With `--per fleet --block drive`, that is one setting for the
-  fleet with every drive's difference blocked out.
+  fleet with every drive's difference blocked out. It is also how a
+  drives screen gets p-values: `qd doe init fio-drives` writes the screen
+  run once (8 points), not twice as `fio` does, because a model's drives
+  measure each point again, and a second pass on every drive would
+  double a fleet's time.
 
 **A follow-up is for one group.** `qd doe next SCREEN -c R --group PM9A3`
 writes the follow-up for the PM9A3s (its name carries the group:
