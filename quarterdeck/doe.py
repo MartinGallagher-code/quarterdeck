@@ -14,6 +14,7 @@
     qd doe run FOLLOWUP.json --like NAME     where NAME ran, as it held
     qd doe surface NAME -c RESPONSE          doe's response surface
     qd doe optimize STUDY -c RESPONSE --budget N   rounds until an optimum
+    qd doe restore NAME [-s HOSTS]           put back the host settings it set
 
 The design is design_of_experiments' (`doe`, pip install doehelper): its
 config file (factors, levels, the design to use -- full or fractional
@@ -61,6 +62,17 @@ every run of it (`qd compare --study`, qd web's study view, QD-070).
 until an optimum is found, with doe's steepest path and next batch (the
 last section here) choosing the points.
 
+A factor can be one of a host's settings (QD-081): `"qd_setting":
+"sysctl:KEY"`, or `"qd_get"` and `"qd_set"` commands (`{value}` in the set
+one).  `qd doe run` reads them on every host and keeps them in the store
+(qd.doe_settings) before the first point, sets each point's values and
+reads them back -- a host where one did not take does not measure that
+point, and the values read go beside the factors as NAME.actual -- and
+puts the kept values back: on a host as soon as a point fails there, and
+everywhere when the run ends or stops.  `qd doe restore` puts back
+whatever a run could not.  The section "The host's own settings as
+factors" below.
+
 On hosts that name their drives (drives=FILE,FILE, QD-073,
 quarterdeck/drives.py), {drive} is each drive's file and every point runs
 on every drive; responses() and the analyses built on it read one group
@@ -78,6 +90,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -851,6 +864,15 @@ def follow_up(screen, row, cfg, rname, column, optimize, varied, held,
     fixed = dict(fixed_of(cfg))
     for n, v, _ in held:
         fixed[n] = v
+    # a host setting the screen varied and this holds is still set, at the
+    # level held (QD-081): its keys go with it, to metadata.qd_settings
+    specs = dict(meta.get("qd_settings") or {})
+    for f in cfg.get("factors") or []:
+        s = setting_of(f)
+        if s is not None and s.name in fixed:
+            specs[s.name] = s.config()
+    if specs:
+        meta["qd_settings"] = specs
     meta.update({
         "name": name,
         "description": "%s on %s of %s's factors, for %s (QD-069): %s "
@@ -1207,30 +1229,63 @@ def placeholders(template):
     return out
 
 
+def setting_item(flag, item):
+    """--vary/--fix sysctl:KEY=... (QD-081) -> (KEY, "KEY=...") for a
+    setting of the host, the factor named by its key; (None, item) for a
+    {name} of the command."""
+    if not item.startswith(SYSCTL):
+        return None, item
+    rest = item[len(SYSCTL):]
+    key = rest.partition("=")[0].strip()
+    if not SYSCTL_RE.match(key):
+        die("%s %s: sysctl:KEY=..., KEY as `sysctl -a` lists it "
+            "(sysctl:net.core.rmem_max=212992..16777216)" % (flag, item))
+    if not NAME_RE.match(key):
+        die("%s %s: the factor is named by the key, and %s cannot be a "
+            "factor's name (letters, digits, _ . -): write the config with "
+            "\"qd_setting\": \"sysctl:%s\" on a factor named otherwise" % (
+                flag, item, key, key))
+    return key, rest
+
+
 def from_factors(template, varies, fixes):
     """The factors and fixed factors --vary and --fix give a command's
-    {name}s -> ([factor dicts], {name: value}).  Every {name} must be one
+    {name}s -> ([factor dicts], {name: value}, {name: its keys}, the last
+    the fixed factors that are host settings).  Every {name} must be one
     or the other, and every --vary and --fix a {name} of the command, or
-    nothing is written."""
+    nothing is written -- but for sysctl:KEY (QD-081), a setting of the
+    host that the command need not name."""
     if not template.strip():
         die("--from wants the command a point runs, its settings as {name}: "
             "--from 'iperf3 -c peer01 -J -P {streams}'")
     named = placeholders(template)
-    factors, fixed, given = [], {}, {}
+    factors, fixed, given, held = [], {}, {}, {}
     for item in varies or ():
+        key, item = setting_item("--vary", item)
         f = vary_factor(item)
         if f["name"] in given:
             die("--vary %s: %s is given twice (%s)" % (
                 f["name"], f["name"], given[f["name"]]))
         given[f["name"]] = "--vary"
+        if key:
+            f["qd_setting"] = SYSCTL + key
+            f["description"] = (
+                "The host's sysctl %s (--vary sysctl:%s): qd doe run reads "
+                "it on each host before the first point, sets it at each "
+                "point, and puts it back at the end. %s" % (
+                    key, item, re.sub(r" \(--vary [^)]*\)", "",
+                                      f["description"])))
         factors.append(f)
     for item in fixes or ():
+        key, item = setting_item("--fix", item)
         name, value = _pair("--fix", item, "VALUE")
         if name in given:
             die("--fix %s: %s is given twice (%s)" % (
                 name, name, given[name]))
         given[name] = "--fix"
         fixed[name] = value
+        if key:
+            held[name] = {"qd_setting": SYSCTL + key}
     for name in list(given):
         if name == drivesmod.PLACEHOLDER:
             die("%s drive: {drive} is each host's drive (drives=FILE,... on "
@@ -1241,7 +1296,9 @@ def from_factors(template, varies, fixes):
                 "own), so a factor by that name would be lost among them; "
                 "call it something else, in the command too" % (
                     given[name], name, name))
-        if name not in named:
+        host = name in held or any(f["name"] == name and "qd_setting" in f
+                                   for f in factors)
+        if name not in named and not host:
             die("%s %s: the command has no {%s}%s" % (
                 given[name], name, name,
                 (" (it names %s)" % ", ".join("{%s}" % n for n in named))
@@ -1253,10 +1310,13 @@ def from_factors(template, varies, fixes):
             % (", ".join("{%s}" % n for n in left), left[0], left[0]))
     if not factors:
         die("nothing varies: --vary NAME=LOW..HIGH (or A,B,C) for at least "
-            "one {name} of the command")
+            "one {name} of the command, or sysctl:KEY=LOW..HIGH for a "
+            "setting of the host")
+    # the command's {name}s in its order, then the host's settings in the
+    # order they were given
     order = dict((n, i) for i, n in enumerate(named))
-    factors.sort(key=lambda f: order[f["name"]])
-    return factors, dict(sorted(fixed.items()))
+    factors.sort(key=lambda f: order.get(f["name"], len(named)))
+    return factors, dict(sorted(fixed.items())), held
 
 
 def check_goal(factors, goal):
@@ -1354,13 +1414,15 @@ def middle(f):
 
 
 def from_config(name, template, factors, fixed, goal, budget, sug,
-                responses, timeout=None, pilot=None):
+                responses, timeout=None, pilot=None, held_settings=None):
     """The doe config `qd doe init NAME --from` writes: the factors and
     fixed factors, doe suggest's design and why, the responses
     [(column, optimize, value at the pilot or None, how it was chosen)],
     and each choice explained, as
     `qd doe init fio` explains its own.  pilot: {host, seconds, command},
-    the pilot run the responses were chosen from, or None."""
+    the pilot run the responses were chosen from, or None.  held_settings:
+    {name: its keys}, the fixed factors that are host settings (QD-081),
+    as metadata.qd_settings."""
     words = GOAL_WORDS[goal]
     meta = {
         "name": name,
@@ -1400,8 +1462,326 @@ def from_config(name, template, factors, fixed, goal, budget, sug,
         rs.append(r)
     settings = {"operation": sug["operation"], "block_count": 1}
     settings.update(sug["settings"])
-    return {"metadata": meta, "factors": factors, "fixed_factors": fixed,
-            "responses": rs, "settings": settings}
+    out = {"metadata": meta, "factors": factors, "fixed_factors": fixed,
+           "responses": rs, "settings": settings}
+    if held_settings:
+        meta["qd_settings"] = dict(held_settings)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The host's own settings as factors (QD-081)
+# ---------------------------------------------------------------------------
+#
+# A factor can be a setting of the host itself rather than of the command:
+# "qd_setting": "sysctl:KEY", or "qd_get": CMD (prints the value) with
+# "qd_set": CMD ({value} where the value goes).  A fixed factor can be one
+# too, named in metadata.qd_settings.  qd doe run reads each on every host
+# before the first point and keeps it in SETTINGS (filed before anything is
+# set), sets the point's values and reads them back before measuring, and
+# puts every one back at the end, on Ctrl-C, on --max-fail's stop, and on a
+# host as soon as a point fails there.  qd doe restore puts back what was
+# kept, for a run that stopped where qd could not.
+
+SETTINGS = "qd.doe_settings"
+# held is the value kept (the one put back), found what the host had when
+# it was put back: as the host printed them, tabs and newlines as spaces
+SETTING_COLUMNS = ("design", "at", "host", "addr", "attrs", "factor", "spec",
+                   "event", "held", "found", "detail")
+KEPT, RESTORED, FAILED = "kept", "restored", "failed"
+SETTING_KEYS = ("qd_setting", "qd_get", "qd_set")
+SYSCTL = "sysctl:"
+SYSCTL_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+ACTUAL = ".actual"          # a setting's column: what the host read back
+QDSET_RE = re.compile(r"^QDSET\|(\d+)\|([a-z-]+)\|(.*)$")
+
+
+class Setting(object):
+    """A setting of the host a design varies or holds: its factor's name,
+    and how it is read and set -- kind "sysctl" (key), or "command" (get,
+    put: the commands, {value} in put)."""
+
+    def __init__(self, name, kind, key="", get="", put=""):
+        self.name, self.kind = name, kind
+        self.key, self.get, self.put = key, get, put
+
+    def spec(self):
+        """How it is read and set, as the store keeps it (JSON text)."""
+        return json.dumps({"sysctl": self.key} if self.kind == "sysctl"
+                          else {"get": self.get, "set": self.put},
+                          sort_keys=True)
+
+    def identity(self):
+        return (self.kind, self.key or self.get)
+
+    def shown(self):
+        return (SYSCTL + self.key) if self.kind == "sysctl" else \
+            "qd_get %r, qd_set %r" % (self.get, self.put)
+
+    def get_command(self):
+        if self.kind == "sysctl":
+            return "sysctl -n %s" % shlex.quote(self.key)
+        return self.get
+
+    def set_command(self, value):
+        """The command that sets it to value: what the allow-list and the
+        danger guard see, and what the host runs."""
+        if self.kind == "sysctl":
+            return "sysctl -w %s" % shlex.quote("%s=%s" % (self.key, value))
+        return self.put.replace("{value}", shlex.quote(value))
+
+    def config(self):
+        """The keys a factor (or metadata.qd_settings) names it by."""
+        if self.kind == "sysctl":
+            return {"qd_setting": SYSCTL + self.key}
+        return {"qd_get": self.get, "qd_set": self.put}
+
+
+def sysctl_setting(name, text, where):
+    key = text[len(SYSCTL):].strip() if isinstance(text, str) and \
+        text.startswith(SYSCTL) else None
+    if not key:
+        die("%s %s: qd_setting is sysctl:KEY (sysctl:net.core.rmem_max); "
+            "for any other setting, qd_get and qd_set name the commands that "
+            "read and set it" % (where, name))
+    if not SYSCTL_RE.match(key):
+        die("%s %s: %r is not a sysctl key (letters, digits, _ . / -, as "
+            "`sysctl -a` lists them)" % (where, name, key))
+    return Setting(name, "sysctl", key=key)
+
+
+def setting_of(f, where="factor"):
+    """The Setting a factor dict names (qd_setting, or qd_get with
+    qd_set), or None for a factor of the command."""
+    if not isinstance(f, dict) or not any(k in f for k in SETTING_KEYS):
+        return None
+    name = f.get("name")
+    if "qd_setting" in f:
+        if "qd_get" in f or "qd_set" in f:
+            die("%s %s: qd_setting (a sysctl), or qd_get with qd_set (any "
+                "setting), not both" % (where, name))
+        return sysctl_setting(name, f["qd_setting"], where)
+    get, put = f.get("qd_get"), f.get("qd_set")
+    if not (isinstance(get, str) and get.strip() and isinstance(put, str)
+            and put.strip()):
+        die("%s %s: a setting read and set by commands needs both: qd_get "
+            "(prints its value) and qd_set (sets it, {value} where the value "
+            "goes)" % (where, name))
+    if "{value}" not in put:
+        die("%s %s: qd_set %r has no {value}: put {value} where the value "
+            "goes (qd_set \"cpupower frequency-set -g {value}\")" % (
+                where, name, put))
+    return Setting(name, "command", get=get.strip(), put=put.strip())
+
+
+def settings_of(cfg):
+    """A config's host settings: (varied [Setting], held [(Setting,
+    value)]) -- the factors that name one, and the fixed factors
+    metadata.qd_settings names.  Refused: one setting named twice, or a
+    held one that is not a fixed factor."""
+    varied = [s for s in (setting_of(f) for f in cfg.get("factors") or [])
+              if s is not None]
+    meta = cfg.get("metadata") or {}
+    specs = meta.get("qd_settings") if isinstance(meta, dict) else None
+    held = []
+    if specs:
+        if not isinstance(specs, dict):
+            die("metadata.qd_settings names the fixed factors that are host "
+                "settings: {\"NAME\": {\"qd_setting\": \"sysctl:KEY\"}}")
+        fixed = dict(fixed_of(cfg))
+        for name in sorted(specs):
+            if name not in fixed:
+                die("metadata.qd_settings names %s, which is not a fixed "
+                    "factor: a setting held still is a fixed factor "
+                    "(fixed_factors), at the value to hold it at" % name)
+            s = setting_of(dict(specs[name], name=name)
+                           if isinstance(specs[name], dict) else {},
+                           "metadata.qd_settings")
+            if s is None:
+                die("metadata.qd_settings %s: {\"qd_setting\": \"sysctl:KEY\"}"
+                    ", or qd_get with qd_set" % name)
+            held.append((s, fixed[name]))
+    seen = {}
+    for s in varied + [s for s, _ in held]:
+        if s.name in seen or s.identity() in seen:
+            die("%s and %s are the same setting (%s): a design sets each "
+                "once" % (seen.get(s.name) or seen[s.identity()], s.name,
+                          s.shown()))
+        seen[s.name] = seen[s.identity()] = s.name
+    return varied, held
+
+
+def setting_names(cfg):
+    """The names of a config's factors that are host settings."""
+    return [s.name for s in settings_of(cfg)[0]]
+
+
+# The shell every settings step runs (under sh, whatever the login shell):
+# qd_get_I prints setting I, qd_set_I sets it.  Each line it prints is
+# QDSET|I|STATE|TEXT -- now/before/after and the value, or read-failed and
+# set-failed and why -- and qd judges them; the exit status is not read.
+SET_LIB = r"""qd_one() { printf '%s' "$1" | tr '\t\r\n' '   '; }
+qd_norm() { qd_one "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }
+qd_say() { printf 'QDSET|%s|%s|%s\n' "$1" "$2" "$(qd_one "$3")"; }
+qd_read() {
+  qd_v=$(qd_get_$1 2>/dev/null); qd_rc=$?
+  if [ "$qd_rc" -eq 0 ]; then
+    if [ -n "$(qd_norm "$qd_v")" ]; then qd_say "$1" "$2" "$qd_v"; return 0; fi
+    qd_say "$1" read-failed "it printed nothing"
+  else
+    qd_e=$(qd_get_$1 2>&1 >/dev/null)
+    qd_say "$1" read-failed "${qd_e:-exit $qd_rc}"
+  fi
+  return 1
+}
+qd_put() {
+  qd_e=$(qd_set_$1 2>&1); qd_rc=$?
+  [ "$qd_rc" -eq 0 ] && return 0
+  qd_say "$1" set-failed "${qd_e:-exit $qd_rc}"; return 1
+}
+"""
+
+
+def _func(name, body):
+    return "%s() {\n%s\n}\n" % (name, body)
+
+
+def _script(pairs, step):
+    """[(Setting, value or None)] -> the shell; step(i, value) its lines
+    for setting i."""
+    parts = [SET_LIB]
+    for i, (s, v) in enumerate(pairs):
+        parts.append(_func("qd_get_%d" % i, s.get_command()))
+        if v is not None:
+            parts.append(_func("qd_set_%d" % i, s.set_command(v)))
+    for i, (_, v) in enumerate(pairs):
+        parts.append(step(i, v))
+    return "sh -c %s" % shlex.quote("".join(parts) + "exit 0\n")
+
+
+def read_script(settings):
+    """Each setting's value now, as it is kept before the first point."""
+    return _script([(s, None) for s in settings],
+                   lambda i, v: "qd_read %d now\n" % i)
+
+
+def set_script(pairs):
+    """Each setting set to a point's value, then read back."""
+    return _script(pairs, lambda i, v: "qd_put %d && qd_read %d after\n"
+                   % (i, i))
+
+
+def restore_script(pairs):
+    """Each setting put back to the value kept, then read back; one that
+    is already that value (as the shell compares it) is left alone."""
+    return _script(pairs, lambda i, v: (
+        'if ! qd_read %d before || [ "$(qd_norm "$qd_v")" != "$(qd_norm %s)" ]'
+        '; then qd_put %d && qd_read %d after; fi\n' % (
+            i, shlex.quote(v), i, i)))
+
+
+def set_lines(text):
+    """{I: {STATE: TEXT}}: what a settings step's QDSET lines said."""
+    got = {}
+    for ln in (text or "").splitlines():
+        m = QDSET_RE.match(ln.rstrip("\r"))
+        if m:
+            got.setdefault(int(m.group(1)), {})[m.group(2)] = m.group(3)
+    return got
+
+
+def _number(text):
+    try:
+        v = float(text)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and abs(v) != float("inf") else None
+
+
+def same_value(a, b):
+    """Whether a host's value is the one meant, as the kernel reports it:
+    tabs, newlines and runs of spaces are one space (tcp_rmem reads back
+    `4096<TAB>87380<TAB>6291456`), and numbers compare as numbers."""
+    a, b = " ".join((a or "").split()), " ".join((b or "").split())
+    if a == b:
+        return True
+    x, y = _number(a), _number(b)
+    return x is not None and y is not None and x == y
+
+
+def norm_value(text):
+    return " ".join((text or "").split())
+
+
+def setting_row(design, host, s, event, held, found=None, detail=""):
+    """A qd.doe_settings row: setting s of host, kept (event KEPT, held
+    the value read), put back (RESTORED, found what it had), or not
+    (FAILED); detail says what put it back (a failed point, the run's end,
+    qd doe restore), and for FAILED why it was not."""
+    return [design, storemod.now_iso(), host.name, host.token(plain=True),
+            storemod.join_attrs(host.attrs), s.name, s.spec(), event,
+            held, found or "", detail]
+
+
+def file_settings(st, prov, rows):
+    """File qd.doe_settings rows in one provost call.  -> the problems
+    (a list; empty when filed)."""
+    b = filing.Batch()
+    b.add_own(SETTINGS, filing.own_tsv(SETTING_COLUMNS, rows, spaces=True))
+    try:
+        return filing.notes_of(prov, b, "kept settings")
+    finally:
+        b.cleanup()
+
+
+def keepable(value):
+    """Why a value read cannot be kept exactly, or None: provost's reader
+    takes a double quote for its own (a cell "q" comes back q), so a value
+    with one is refused rather than put back changed."""
+    if '"' in value:
+        return "its value, %s, has a double quote in it, which the store " \
+            "cannot keep exactly" % value
+    return None
+
+
+def setting_rows(st, design=None):
+    """qd.doe_settings rows (a design's, or every one), oldest first."""
+    return [dict(r) for r in st._read_own(SETTINGS)
+            if design is None or r.get("design") == design]
+
+
+def setting_from_row(r):
+    """The Setting a qd.doe_settings row kept."""
+    try:
+        spec = json.loads(r.get("spec") or "")
+    except ValueError:
+        spec = None
+    if isinstance(spec, dict) and spec.get("sysctl"):
+        return Setting(r.get("factor", ""), "sysctl", key=spec["sysctl"])
+    if isinstance(spec, dict) and spec.get("get") and spec.get("set"):
+        return Setting(r.get("factor", ""), "command", get=spec["get"],
+                       put=spec["set"])
+    die("the store's record of %s's setting %s on %s is damaged (spec %r)"
+        % (r.get("design"), r.get("factor"), r.get("host"),
+           r.get("spec")))
+
+
+def row_host(r):
+    """The host a qd.doe_settings row was kept on, reached as it was."""
+    return hostmod.parse_host_token(r.get("addr") or r.get("host"),
+                                    storemod.split_attrs(r.get("attrs")))
+
+
+def outstanding(st, design=None):
+    """{(design, host, spec): latest row} for each setting a design changed
+    on a host and has not put back: its latest row kept (it is running,
+    or stopped where qd could not put it back) or failed."""
+    latest = {}
+    for r in setting_rows(st):
+        latest[(r.get("design"), r.get("host"), r.get("spec"))] = r
+    return dict((k, r) for k, r in latest.items()
+                if r.get("event") != RESTORED and
+                (design is None or k[0] == design))
 
 
 # ---------------------------------------------------------------------------

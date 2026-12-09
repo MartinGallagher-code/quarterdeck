@@ -138,7 +138,7 @@ def out(text=""):
 # that do, of the verbs that only sometimes do
 WRITES = ("run", "probe", "do", "import", "rm", "again")
 WRITE_ACTIONS = {"campaign": ("new", "run", "retry"),
-                 "doe": ("run", "optimize"),
+                 "doe": ("run", "optimize", "restore"),
                  "peers": ("define", "rm"), "baseline": ("set", "rm")}
 
 
@@ -5483,6 +5483,8 @@ def cmd_doe(args):
     st = store_of(args)
     if what in ("run", "check"):
         return doe_run(args, st, doemod)
+    if what == "restore":
+        return doe_restore(args, st, doemod)
     if what == "status":
         from . import study as studymod
         names = studymod.members(st, args.target)
@@ -5493,6 +5495,7 @@ def cmd_doe(args):
             PROG, args.target, done, plural(len(rows), "point")),
             "  command  %s" % row.get("command", "")]
         _, scfg, _ = doemod.load(st, args.target)
+        lines.extend(settings_status(st, doemod, args.target, scfg))
         meta = scfg.get("metadata") or {}
         if isinstance(meta, dict) and meta.get("qd_drives"):
             gs = doemod.groups(st, args.target, "drive")
@@ -5564,8 +5567,8 @@ def cmd_doe(args):
         return doe_surface(args, st, doemod)
     if what == "optimize":
         return doe_optimize(args, st, doemod)
-    die("unknown doe action %r (init, plan, check, run, status, analyze, "
-        "next, surface, optimize)" % what)
+    die("unknown doe action %r (init, plan, check, run, status, restore, "
+        "analyze, next, surface, optimize)" % what)
 
 
 # the flags only `qd doe init NAME --from COMMAND` takes (QD-080)
@@ -5607,7 +5610,9 @@ def doe_init_from(args, doemod):
                 "once only, at its pilot: it takes no %s (--no-pilot runs "
                 "nothing)" % flag)
     template = args.from_cmd.strip()
-    factors, fixed = doemod.from_factors(template, args.vary, args.fix)
+    factors, fixed, held = doemod.from_factors(template, args.vary, args.fix)
+    host_settings = [f["name"] for f in factors if "qd_setting" in f] + \
+        sorted(held)
     goal = args.goal or "screen"
     budget = doemod.BUDGET if args.budget is None else args.budget
     if budget < 1:
@@ -5641,13 +5646,19 @@ def doe_init_from(args, doemod):
     # doe lays the design out before anything runs: a config it refuses
     # costs no pilot, and the plan's count is doe's own, not an estimate
     draft = doemod.from_config(name, template, factors, fixed, goal, budget,
-                               sug, [])
+                               sug, [], held_settings=held)
     npoints = len(doemod.points(doemod.generate(draft,
                                                 doemod.seed_of(draft))))
     hosts = per_drive = None
     pilot, found, took, timeout = None, None, None, None
     if not args.no_pilot:
         hosts = collect(args)
+        if host_settings:
+            # the pilot only finds the response's column: setting the
+            # host for it would need keeping and putting back too
+            out("%s doe %s -- the pilot leaves the host's settings as they "
+                "are (%s): qd doe run sets them at each point" % (
+                    PROG, name, ", ".join(host_settings)))
         pilot, found, took = doe_pilot(args, doemod, name, template, factors,
                                        fixed, hosts)
         if took * 3 > 60 or args.timeout > 60:
@@ -5673,7 +5684,7 @@ def doe_init_from(args, doemod):
     cfg = doemod.from_config(
         name, template, factors, fixed, goal, budget, sug,
         [(c, o, values.get(c), how) for c, o, how in wants], timeout,
-        pilot)
+        pilot, held_settings=held)
     write_text(path, json.dumps(cfg, indent=2) + "\n")
     lines = ["%s doe -- wrote %s: %s, %s, %s (--goal %s: %s)" % (
         PROG, path, sug["operation"].replace("_", "-"),
@@ -5681,10 +5692,12 @@ def doe_init_from(args, doemod):
         doemod.GOAL_WORDS[goal])]
     rows = [[f["name"], " .. ".join(f["levels"]) if f["type"] != "categorical"
              else " / ".join(f["levels"]),
-             "whole numbers" if f.get("dtype") == "int" else
-             "numbers" if f["type"] != "categorical" else "choices"]
+             ("a sysctl: " if "qd_setting" in f else "") + (
+                 "whole numbers" if f.get("dtype") == "int" else
+                 "numbers" if f["type"] != "categorical" else "choices")]
             for f in factors]
-    rows += [[k, v, "held fixed"] for k, v in sorted(fixed.items())]
+    rows += [[k, v, "a sysctl, held fixed" if k in held else "held fixed"]
+             for k, v in sorted(fixed.items())]
     lines.extend(render.render_rows(["factor", "levels", "what"], rows,
                                     width=width_of(args), indent="  "))
     wrap = max(40, min(width_of(args) or 80, 100) - 2)
@@ -5732,6 +5745,21 @@ def doe_init_from(args, doemod):
         lines.extend(textwrap.wrap(
             text, wrap, initial_indent="  %-10s " % head,
             subsequent_indent=" " * 13, break_on_hyphens=False))
+    if host_settings:
+        said_settings = ("  %s %s the host's own: qd doe run reads %s on "
+                         "each host before the first point, sets %s at "
+                         "each, and puts %s back at the end (qd doe "
+                         "restore %s, if a run stops where it cannot)." % (
+                             " and ".join(host_settings),
+                             "is" if len(host_settings) == 1 else "are",
+                             "it" if len(host_settings) == 1 else "them",
+                             "it" if len(host_settings) == 1 else "them",
+                             "it" if len(host_settings) == 1 else "them",
+                             name))
+        lines.extend(textwrap.wrap(said_settings.strip(), wrap,
+                                   initial_indent="  ",
+                                   subsequent_indent="  ",
+                                   break_on_hyphens=False))
     lines.append("  The reason for each factor, level and response, and doe's "
                  "for its design, are in %s." % path)
     lines.extend(next_steps([
@@ -5820,8 +5848,11 @@ def doe_pilot(args, doemod, name, template, factors, fixed, hosts):
                                                    ", ".join(groups)))
     sys.stdout.write("\n".join(lines) + "\n")
     sys.stdout.flush()
+    # a host setting is left as the host has it at the pilot (QD-081)
+    own = set(f["name"] for f in factors if "qd_setting" in f)
     pilot = {"host": on[0].name, "seconds": round(r.duration or 0.0, 2),
-             "levels": dict(mids), "command": shown}
+             "levels": dict((n, v) for n, v in mids if n not in own),
+             "command": shown}
     if per_drive:
         pilot["drive"] = drivesmod.drive_of(on[0])
     return pilot, found, r.duration or 0.0
@@ -6391,6 +6422,15 @@ def doe_optimize(args, st, doemod):
         die("%s ran its blocks by %s, and optimize runs every point on the "
             "same hosts: start from a design run without --blocks-by"
             % (start, row["blocks_by"]))
+    varied, held = doemod.settings_of(cfg)
+    if varied or held:
+        # QD-081 sets them in qd doe run; optimize's rounds do not yet,
+        # and a round measured at the host's own values would mislead
+        die("%s sets host settings (%s), which optimize does not set yet: "
+            "run its follow-up with %s doe next %s -c COLUMN and %s doe run "
+            "FOLLOWUP.json --like %s instead" % (
+                start, ", ".join(s.name for s in varied + [
+                    s for s, _ in held]), PROG, start, PROG, start))
     (sel, members), = doe_sels(args, st, doemod, start, cfg,
                                one="optimize")
     hs = like_hosts(args, st, doemod, start)
@@ -6656,12 +6696,22 @@ def doe_run(args, st, doemod):
             die("the design %s was run %s: give the same, or --name a new "
                 "design" % (name, ("--blocks-by " + row["blocks_by"])
                             if row.get("blocks_by") else "without --blocks-by"))
+        if settings_key(doemod, old) != settings_key(doemod, cfg):
+            die("the design %s was run with other host settings (%s): "
+                "--name a new design for these" % (name, ", ".join(
+                    s.shown() for s in doemod.settings_of(old)[0] +
+                    [s for s, _ in doemod.settings_of(old)[1]]) or "none"))
     else:
         seed = doemod.seed_of(cfg, args.seed)
         matrix = doemod.generate(cfg, seed)
     pts = doemod.points(matrix)
     fixed = doemod.fixed_of(cfg)
-    left = doemod.unused(template, pts[0][2] if pts else [])
+    # the factors that are the host's own settings (QD-081): set on the
+    # host at each point, not put into the command
+    varied, held = doemod.settings_of(cfg)
+    hostset = set(s.name for s in varied)
+    left = [f for f in doemod.unused(template, pts[0][2] if pts else [])
+            if f not in hostset]
     if left:
         warn("the command does not use %s: those factors will not change "
              "anything" % ", ".join("{%s}" % f for f in left))
@@ -6734,6 +6784,11 @@ def doe_run(args, st, doemod):
                                  "doe %s" % args.action)
             else:
                 check_danger(command, args.yes, "doe %s" % args.action)
+    hset = None
+    if (varied or held) and args.action == "run":
+        hset = HostSettings(args, st, prov, doemod, name, varied, held)
+        hset.check([p for p in pts if not doemod.answered(done.get(p[0], []))
+                    or args.redo or per_drive], len(hs))
     if args.action == "check":
         # QD-079: every host (and drive) asked whether it is ready for
         # these points, after the same checks a run makes; nothing is
@@ -6750,6 +6805,19 @@ def doe_run(args, st, doemod):
         return doe_check(args, doemod, cfg, name, matrix, todo,
                          targets_of(on) if per_drive else on, per_drive,
                          mode)
+    if hset is not None and args.dry_run:
+        for ln in hset.plan_lines(pts):
+            out(ln)
+        hset = None
+    elif hset is not None:
+        # read and kept before the design is filed: a host that cannot be
+        # read runs nothing, and a run no host can read files nothing
+        keep = hset.keep(play_hosts(hs, blocks))
+        names = set(h.name for h in keep)
+        hs = [h for h in hs if h.name in names]
+        if blocks:
+            blocks = dict((b, [h for h in members if h.name in names])
+                          for b, members in blocks.items())
     if new and not args.dry_run:
         if per_drive:
             meta = cfg.setdefault("metadata", {})
@@ -6767,44 +6835,87 @@ def doe_run(args, st, doemod):
     # a dry run's count: the points that would be measured, and the runs
     # that would measure them (a point is a run per drive slot on drives)
     dry_points, dry_runs = set(), 0
-    for rid, blk, levels in pts:
-        hosts = blocks[blk] if blocks else hs
-        command = doemod.substitute(template, levels, fixed)
-        factors = storemod.join_attrs(levels)
-        context = [("design", name), ("point", str(rid))] + \
-            [(k, v) for k, v in levels]
-        if not per_drive:
-            if doemod.answered(done.get(rid, [])) and not args.redo:
-                continue
-            runs = [(hosts, None, None, "")]
-        else:
-            runs = drive_runs(targets_of(hosts), mode, done.get(rid, []),
-                              args.redo)
-        for on, together, note, what in runs:
-            extra = {"group": name, "part": str(rid), "factors": factors}
-            if note:
-                extra["notes"] = note
-            job = fleet_run(args, on, command, name, context=context,
-                            extra=extra, per_drive=per_drive,
-                            together=together)
-            if job is None:
-                # --dry-run: the command was printed, nothing ran
-                dry_points.add(rid)
-                dry_runs += 1
-                continue
-            ran += 1
-            worst = max(worst, job.rc)
-            for r in job.last:
-                who = drivesmod.target_label(r.host.name,
-                                             drivesmod.drive_of(r.host))
-                if r.outcome == fleet.OK:
-                    answered_on.add(who)
-                else:
-                    missed.setdefault(who, r.outcome)
-            h = outcome_counts(job.last)
-            out("%s doe %s -- point %d/%d (%s)%s: %d/%d ok  (%s)" % (
-                PROG, name, rid, len(pts), factors, what, h.get(fleet.OK, 0),
-                len(job.last), job.entry.id if job.entry else "not kept"))
+    stopped_by = None
+    try:
+        for rid, blk, levels in pts:
+            hosts = blocks[blk] if blocks else hs
+            command = doemod.substitute(template, levels, fixed)
+            factors = storemod.join_attrs(levels)
+            context = [("design", name), ("point", str(rid))] + \
+                [(k, v) for k, v in levels]
+            filed_factors = factors
+            if not per_drive:
+                if doemod.answered(done.get(rid, [])) and not args.redo:
+                    continue
+                runs = [(hosts, None, None, "")]
+            else:
+                runs = drive_runs(targets_of(hosts), mode, done.get(rid, []),
+                                  args.redo)
+            if hset is not None and runs:
+                # the point's settings first, read back: measured only
+                # where they took, and what was read back is a column
+                hosts, actual, interrupted = hset.set_point(hosts, levels,
+                                                            rid)
+                if interrupted:
+                    stopped_by = (rid, "interrupted (Ctrl-C)")
+                    break
+                if not hosts:
+                    out("%s doe %s -- point %d/%d (%s): not measured, its "
+                        "settings took on no host" % (
+                            PROG, name, rid, len(pts), factors))
+                    worst = max(worst, 1)
+                    continue
+                context += actual
+                filed_factors = storemod.join_attrs(list(levels) + actual)
+                runs = [(hosts, None, None, "")] if not per_drive else \
+                    drive_runs(targets_of(hosts), mode, done.get(rid, []),
+                               args.redo)
+            failed_here = []
+            for on, together, note, what in runs:
+                extra = {"group": name, "part": str(rid),
+                         "factors": filed_factors}
+                if note:
+                    extra["notes"] = note
+                job = fleet_run(args, on, command, name, context=context,
+                                extra=extra, per_drive=per_drive,
+                                together=together)
+                if job is None:
+                    # --dry-run: the command was printed, nothing ran
+                    dry_points.add(rid)
+                    dry_runs += 1
+                    continue
+                ran += 1
+                worst = max(worst, job.rc)
+                for r in job.last:
+                    who = drivesmod.target_label(r.host.name,
+                                                 drivesmod.drive_of(r.host))
+                    if r.outcome == fleet.OK:
+                        answered_on.add(who)
+                    else:
+                        missed.setdefault(who, r.outcome)
+                        if r.host.name not in failed_here:
+                            failed_here.append(r.host.name)
+                h = outcome_counts(job.last)
+                out("%s doe %s -- point %d/%d (%s)%s: %d/%d ok  (%s)" % (
+                    PROG, name, rid, len(pts), factors, what,
+                    h.get(fleet.OK, 0), len(job.last),
+                    job.entry.id if job.entry else "not kept"))
+                if hset is not None and (job.interrupted or job.stopped):
+                    # a design that changes its hosts stops here, and they
+                    # are put back (below) before qd says so
+                    stopped_by = (rid, "interrupted (Ctrl-C)"
+                                  if job.interrupted else job.stopped)
+                    break
+            if stopped_by is not None:
+                break
+            if hset is not None and failed_here:
+                # put back at once where the point failed: the next point
+                # sets its own values there again
+                hset.put_back(failed_here, "point %d failed there" % rid)
+    finally:
+        if hset is not None:
+            hset.put_back(None, "the run %s" % (
+                "ended" if stopped_by is None else "stopped"))
     st.reset()
     gone = [h for h in missed if h not in answered_on]
     if gone:
@@ -6817,6 +6928,23 @@ def doe_run(args, st, doemod):
                  "their" if len(gone) > 1 else "its"))
     measured = sum(1 for rs in doemod.point_runs(st, name).values()
                    if doemod.answered(rs))
+    if hset is not None and (hset.failed or hset.skipped):
+        # a setting not put back, or a point a host did not measure
+        # because its settings did not take there: said above, and not 0
+        worst = max(worst, 1)
+    if stopped_by is not None:
+        rid, why = stopped_by
+        # the settings were put back above, or said where they were not
+        tail = "%s doe %s -- %d of %s measured; stopped at point %d (%s)%s" % (
+            PROG, name, measured, plural(len(pts), "point"), rid, why,
+            "" if not hset.failed else "; %s not put back (above)" % plural(
+                len(hset.failed), "setting"))
+        out(tail)
+        if why.startswith("interrupted"):
+            die("interrupted (Ctrl-C) at point %d of %s, and the settings "
+                "put back: the same command again carries on from the first "
+                "point not measured" % (rid, name), 130)
+        return max(worst, 1)
     if args.dry_run:
         # the last line says it was a dry run, and what a real one would
         # measure: never "nothing left to run" while points are left
@@ -6834,6 +6962,463 @@ def doe_run(args, st, doemod):
         out("  next: %s doe analyze %s%s" % (
             PROG, name, "" if doemod.specs(cfg) else " -c COLUMN"))
     return worst
+
+
+# ---------------------------------------------------------------------------
+# A design on the host's own settings (QD-081)
+# ---------------------------------------------------------------------------
+
+# the seconds a settings step may take on a host: reading or setting a
+# value is quick, and a point's own --timeout may be an hour of fio
+SETTING_TIMEOUT = 60
+
+
+def settings_fan_out(args, hosts, command_of):
+    """One settings step on hosts, command_of(host) the shell it runs
+    there (doe.read_script and the rest): one try, one pass, --jobs at a
+    time, and nothing filed as a run -- what it read and set is kept in
+    qd.doe_settings, and said.  -> ([Result] in host order, interrupted)"""
+    if not hosts:
+        return [], False
+    runner = new_runner(args, hosts)
+    runner.timeout = min(runner.timeout, SETTING_TIMEOUT)
+    check_transport(runner, False)
+    results, interrupted = fleet.run_passes(
+        hosts, lambda h, k: runner.run_one(h, command_of(h), None, True, k),
+        args.jobs)
+    if interrupted:
+        launch.stop_local()
+    by = dict((r.host.name, r) for r in results)
+    return [by.get(h.name) or fleet.not_run(h, 1, "interrupted (Ctrl-C)")
+            for h in hosts], interrupted
+
+
+def step_failure(r):
+    """Why a host's settings step said nothing qd reads."""
+    if r.outcome != fleet.OK:
+        why = render.clip(r.error(), 200)
+        return "%s%s" % (r.outcome, (" (%s)" % why) if why else "")
+    return "it printed nothing qd reads"
+
+
+def check_setting_commands(args, design, settings, cmds, nhosts, reads):
+    """Every read and set command a design's settings send (reads are the
+    ones that only read), past the danger guard and the allow-list
+    (QD-015) as a point's command is, before anything runs.  Under
+    --read-only a set is refused outright: it changes the host."""
+    pol = policy_of(args)
+    if pol.read_only:
+        sets = [c for c in cmds if c not in reads]
+        if sets:
+            names = []
+            for x in settings:
+                if x.shown() not in names:
+                    names.append(x.shown())
+            policymod.refuse(
+                "doe %s" % args.action, sets[0],
+                "read-only (--read-only, QD_READ_ONLY): the design %s %s "
+                "host settings (%s), which changes the hosts" % (
+                    design, "puts back" if args.action == "restore" else
+                    "sets", ", ".join(names)))
+    seen = set()
+    for c in cmds:
+        if c in seen:
+            continue
+        seen.add(c)
+        check_danger(c, args.yes, again="%s doe %s %s ... --yes" % (
+            PROG, args.action, args.target))
+        policymod.check(pol, c, "doe %s" % args.action, nhosts, False,
+                        args.sudo)
+
+
+def restore_settings(args, st, prov, doemod, design, targets, said=None):
+    """Put kept settings back: targets [(Host, [(Setting, kept value)])].
+    Each is read first and left alone when it is the value kept already,
+    else set and read back; said in a line a change, and filed in
+    qd.doe_settings (restored, or failed and why).  -> (changed, unchanged,
+    failed) lists of (host name, Setting, kept, found or why)"""
+    targets = [(h, pairs) for h, pairs in targets if pairs]
+    if not targets:
+        return [], [], []
+    scripts = dict((h.name, doemod.restore_script(pairs))
+                   for h, pairs in targets)
+    hosts = [h for h, _ in targets]
+    results, interrupted = settings_fan_out(args, hosts,
+                                            lambda h: scripts[h.name])
+    changed, same, failed, rows = [], [], [], []
+    detail = said or "%s doe restore" % PROG
+    for (h, pairs), r in zip(targets, results):
+        got = doemod.set_lines(r.stdout)
+        for i, (s, kept) in enumerate(pairs):
+            g = got.get(i, {})
+            before, after = g.get("before"), g.get("after")
+            if after is not None and doemod.same_value(after, kept):
+                changed.append((h.name, s, kept, before))
+                rows.append(doemod.setting_row(design, h, s, doemod.RESTORED,
+                                               kept, before, detail))
+            elif after is None and before is not None and \
+                    doemod.same_value(before, kept):
+                same.append((h.name, s, kept, before))
+                rows.append(doemod.setting_row(
+                    design, h, s, doemod.RESTORED, kept, before,
+                    "%s: as kept already" % detail))
+            else:
+                why = ("it reads %s after it was set" % after) \
+                    if after is not None else \
+                    g.get("set-failed") or g.get("read-failed") or \
+                    step_failure(r)
+                failed.append((h.name, s, kept, why))
+                rows.append(doemod.setting_row(design, h, s, doemod.FAILED,
+                                               kept, before,
+                                               "%s: %s" % (detail, why)))
+    problems = doemod.file_settings(st, prov, rows)
+    st.reset()
+    for p in problems:
+        warn("%s (the hosts were put back all the same)" % p)
+    groups = []
+    for host, s, kept, before in changed:
+        key = (s.name, doemod.norm_value(before) if before else "?",
+               doemod.norm_value(kept))
+        for g in groups:
+            if g[0] == key:
+                g[1].append(host)
+                break
+        else:
+            groups.append((key, [host]))
+    for (setting, was, now_), names in groups:
+        out("%s doe %s -- put back%s: %s %s -> %s on %s" % (
+            PROG, design, (" (%s)" % said) if said else "", setting, was,
+            now_, shown_names(names)))
+    if same and not changed and not failed:
+        out("%s doe %s -- the settings are as kept on %s%s: nothing to put "
+            "back" % (PROG, design, plural(len(set(h for h, _, _, _ in same)),
+                                           "host"),
+                      (" (%s)" % said) if said else ""))
+    for host, s, kept, why in failed:
+        warn("error: %s was not put back on %s (to %s): %s -- %s doe "
+             "restore %s -s %s puts it back once %s can be reached" % (
+                 s.name, host, doemod.norm_value(kept), why, PROG, design,
+                 host, host))
+    if interrupted:
+        warn("interrupted (Ctrl-C) while putting the settings back: %s doe "
+             "restore %s puts back what is left" % (PROG, design))
+    return changed, same, failed
+
+
+def shown_names(names):
+    names = list(names)
+    return ", ".join(names[:8]) + (" and %d more" % (len(names) - 8)
+                                   if len(names) > 8 else "")
+
+
+class HostSettings(object):
+    """A design's host settings for one `qd doe run` (QD-081): read on
+    every host and kept before the first point, set at each point and read
+    back, and put back -- on a host as soon as a point fails there, and on
+    every host at the end, however the run ends (stop())."""
+
+    def __init__(self, args, st, prov, doemod, name, varied, held):
+        self.args, self.st, self.prov, self.doemod = args, st, prov, doemod
+        self.name = name
+        self.varied, self.held = list(varied), list(held)
+        self.all = self.varied + [s for s, _ in self.held]
+        self.kept = {}          # host name -> [its kept value per self.all]
+        self.hosts = {}         # host name -> Host
+        self.order = []         # host names, as kept
+        self.dirty = []         # hosts set since they were last put back
+        self.failed = []        # (host, Setting, kept, why) not put back
+        self.skipped = 0        # hosts left out: unread, or not taken
+
+    def gets(self):
+        return [s.get_command() for s in self.all]
+
+    def check(self, pts, nhosts):
+        """Before anything runs: every read, and every set the points
+        make, past the guard and the policy (check_setting_commands)."""
+        cmds = list(self.gets())
+        for _, _, levels in pts:
+            lv = dict(levels)
+            cmds.extend(s.set_command(lv.get(s.name, "")) for s in
+                        self.varied)
+        cmds.extend(s.set_command(v) for s, v in self.held)
+        check_setting_commands(self.args, self.name, self.all, cmds, nhosts,
+                               self.gets())
+
+    def plan_lines(self, pts):
+        """--dry-run's word on what the settings would do."""
+        lines = ["plan: reads %s on each host before the first point (%s), "
+                 "keeps it in the store, and puts it back after the last; "
+                 "and on a host at once where a point fails" % (
+                     ", ".join(s.name for s in self.all),
+                     "; ".join(self.gets()))]
+        for s, v in self.held:
+            lines.append("plan: holds %s at %s at every point: %s" % (
+                s.name, v, s.set_command(v)))
+        for rid, _, levels in pts:
+            lv = dict(levels)
+            lines.append("plan: point %d sets %s" % (rid, "; ".join(
+                s.set_command(lv.get(s.name, "")) for s in self.varied)))
+        return lines
+
+    def keep(self, hosts):
+        """Read every setting on every host, and keep what was read in the
+        store before anything is set: a run that dies still has it (qd
+        doe restore).  A host whose read fails runs no point, and is said.
+        A setting another design changed on a host and has not put back is
+        refused: it would be kept as if it were the host's own.  -> the
+        hosts that can run"""
+        doemod = self.doemod
+        others = doemod.outstanding(self.st)
+        names = set(h.name for h in hosts)
+        specs = dict((s.spec(), s) for s in self.all)
+        for (design, host, spec), row in sorted(others.items()):
+            if design != self.name and host in names and spec in specs:
+                die("%s: the design %s changed %s there and has not put it "
+                    "back (it is running, or it stopped where qd could not "
+                    "put it back): wait for it, or put it back with %s doe "
+                    "restore %s -s %s" % (host, design, specs[spec].shown(),
+                                          PROG, design, host))
+        script = doemod.read_script(self.all)
+        results, interrupted = settings_fan_out(self.args, hosts,
+                                                lambda h: script)
+        if interrupted:
+            die("interrupted (Ctrl-C) while reading the host settings: "
+                "nothing was set", 130)
+        rows, ready, cmds = [], [], []
+        for h, r in zip(hosts, results):
+            got = doemod.set_lines(r.stdout)
+            vals, why = [], None
+            for i, s in enumerate(self.all):
+                g = got.get(i, {})
+                if "now" not in g:
+                    why = "its settings could not be read (%s: %s)" % (
+                        s.shown(), g.get("read-failed") or step_failure(r))
+                    break
+                v = doemod.norm_value(g["now"])
+                if doemod.keepable(v):
+                    why = "%s cannot be put back: %s" % (
+                        s.shown(), doemod.keepable(v))
+                    break
+                vals.append(v)
+            if why:
+                warn("%s runs no point of %s: %s" % (h.name, self.name,
+                                                     why))
+                self.skipped += 1
+                continue
+            for i, s in enumerate(self.all):
+                row = others.get((self.name, h.name, s.spec()))
+                if row is not None:
+                    # this design changed it before and did not put it
+                    # back: the value kept then is the host's own
+                    if not doemod.same_value(row["held"], vals[i]):
+                        warn("%s: %s is %s, as an earlier run of %s left "
+                             "it (not put back); the value kept then, %s, "
+                             "is the one put back" % (
+                                 h.name, s.name, vals[i], self.name,
+                                 row["held"]))
+                    vals[i] = row["held"]
+                else:
+                    rows.append(doemod.setting_row(self.name, h, s,
+                                                   doemod.KEPT, vals[i]))
+                cmds.append(s.set_command(vals[i]))
+            self.kept[h.name] = vals
+            self.hosts[h.name] = h
+            self.order.append(h.name)
+            ready.append(h)
+        if not ready:
+            die("no host could read the design's settings (%s): nothing "
+                "was set, and no point ran" % ", ".join(
+                    s.shown() for s in self.all))
+        # what puts each host back passes the same checks, before any set
+        check_setting_commands(self.args, self.name, self.all, cmds,
+                               len(ready), [])
+        if rows:
+            problems = doemod.file_settings(self.st, self.prov, rows)
+            self.st.reset()
+            if problems:
+                die("the settings read could not be kept in the store (%s): "
+                    "nothing was set" % problems[-1])
+        out("%s doe %s -- kept %s on %s: %s" % (
+            PROG, self.name, ", ".join(s.name for s in self.all),
+            plural(len(ready), "host"), "; ".join(
+                "%s=%s" % (s.name, shown_values(
+                    [self.kept[n][i] for n in self.order]))
+                for i, s in enumerate(self.all))))
+        return ready
+
+    def ready(self, hosts):
+        """The hosts whose settings were kept."""
+        return [h for h in hosts if h.name in self.kept]
+
+    def set_point(self, hosts, levels, rid):
+        """Set a point's values on hosts and read them back.  A host where
+        one did not take, or the step failed, is put back at once and does
+        not measure this point; said.  -> (the hosts that measure, [(NAME
+        .actual, the value read back)], interrupted)"""
+        doemod = self.doemod
+        lv = dict(levels)
+        pairs = [(s, lv.get(s.name, "")) for s in self.varied] + self.held
+        hosts = self.ready(hosts)
+        for h in hosts:
+            if h.name not in self.dirty:
+                self.dirty.append(h.name)
+        script = doemod.set_script(pairs)
+        results, interrupted = settings_fan_out(self.args, hosts,
+                                                lambda h: script)
+        if interrupted:
+            return [], [], True
+        ok, actual, bad = [], None, []
+        for h, r in zip(hosts, results):
+            got = doemod.set_lines(r.stdout)
+            why, now_ = None, []
+            for i, (s, v) in enumerate(pairs):
+                g = got.get(i, {})
+                if "after" in g and doemod.same_value(g["after"], v):
+                    now_.append(doemod.norm_value(g["after"]))
+                    continue
+                why = ("%s=%s did not take: it reads %s" % (
+                    s.name, v, doemod.norm_value(g["after"]))) \
+                    if "after" in g else "%s=%s: %s" % (
+                        s.name, v, g.get("set-failed") or
+                        g.get("read-failed") or step_failure(r))
+                break
+            if why:
+                bad.append((h, why))
+                continue
+            ok.append(h)
+            if actual is None:
+                actual = [(s.name + doemod.ACTUAL, x)
+                          for (s, _), x in zip(pairs, now_)]
+        self.skipped += len(bad)
+        for h, why in bad:
+            warn("point %d of %s is not measured on %s: %s" % (
+                rid, self.name, h.name, why))
+        if bad:
+            self.put_back([h.name for h, _ in bad],
+                          "point %d failed there" % rid)
+        return ok, actual or [], False
+
+    def put_back(self, names=None, said=None):
+        """Put the kept values back on these hosts (by default every one
+        set since it was last put back)."""
+        names = [n for n in (self.dirty if names is None else names)
+                 if n in self.kept]
+        if not names:
+            return
+        _, _, failed = restore_settings(
+            self.args, self.st, self.prov, self.doemod, self.name,
+            [(self.hosts[n], list(zip(self.all, self.kept[n])))
+             for n in names], said)
+        bad = set(h for h, _, _, _ in failed)
+        self.failed = [f for f in self.failed if f[0] not in names] + failed
+        self.dirty = [n for n in self.dirty if n not in names or n in bad]
+
+
+def settings_status(st, doemod, name, cfg):
+    """qd doe status's line on a design's host settings (QD-081): what it
+    sets, and where it has not put them back."""
+    varied, held = doemod.settings_of(cfg)
+    if not varied and not held:
+        return []
+    left = doemod.outstanding(st, name)
+    hosts = []
+    for (_, host, _), _ in sorted(left.items()):
+        if host not in hosts:
+            hosts.append(host)
+    return ["  settings %s; %s" % (
+        ", ".join([s.shown() for s in varied] +
+                  ["%s held at %s" % (s.shown(), v) for s, v in held]),
+        "put back everywhere it ran" if not hosts else
+        "NOT put back on %s: %s doe restore %s" % (
+            shown_names(hosts), PROG, name))]
+
+
+def settings_key(doemod, cfg):
+    """What a config sets on its hosts, to tell two configs' apart."""
+    varied, held = doemod.settings_of(cfg)
+    return ([(s.name, s.spec()) for s in varied],
+            [(s.name, s.spec(), v) for s, v in held])
+
+
+def play_hosts(hs, blocks):
+    """The hosts a run measures on: every host, or with --blocks-by the
+    ones in a block the design has."""
+    if not blocks:
+        return list(hs)
+    keep = set(h.name for members in blocks.values() for h in members)
+    return [h for h in hs if h.name in keep]
+
+
+def shown_values(values):
+    """A setting's values on several hosts, as one reads them: the value,
+    when they agree."""
+    seen = []
+    for v in values:
+        if v not in seen:
+            seen.append(v)
+    if len(seen) == 1:
+        return seen[0]
+    return "%s (%d values across the hosts)" % (" / ".join(seen[:3]),
+                                                len(seen))
+
+
+def doe_restore(args, st, doemod):
+    """qd doe restore NAME [-s HOSTS] (QD-081): put back the host settings
+    the store kept for the design -- what a run that stopped where qd
+    could not left changed.  Every setting is read first, and one already
+    as kept is left alone, so a second restore changes nothing."""
+    name = args.target
+    doemod.load(st, name)
+    rows = doemod.setting_rows(st, name)
+    if not rows:
+        out("%s doe %s -- the design sets no host settings, or has not run: "
+            "nothing to put back" % (PROG, name))
+        return 0
+    # the latest record of each setting on each host holds the value kept
+    latest, order = {}, []
+    for r in rows:
+        key = (r.get("host"), r.get("spec"))
+        if key not in latest:
+            order.append(key)
+        latest[key] = r
+    by_host, hosts = {}, []
+    for host, spec in order:
+        r = latest[(host, spec)]
+        if host not in by_host:
+            by_host[host] = []
+            hosts.append(doemod.row_host(r))
+        by_host[host].append((doemod.setting_from_row(r), r["held"]))
+    if args.servers or args.server or args.layout or args.select:
+        named = collect(args)
+        unknown = [h.name for h in named if h.name not in by_host]
+        if unknown:
+            die("%s: the design %s kept no settings there (it kept them on "
+                "%s)" % (", ".join(unknown), name, shown_names(
+                    h.name for h in hosts)))
+        hosts = named           # reached as named now
+    targets = [(h, by_host[h.name]) for h in hosts]
+    cmds = []
+    for _, pairs in targets:
+        for s, v in pairs:
+            cmds.extend([s.get_command(), s.set_command(v)])
+    check_setting_commands(args, name, [s for _, ps in targets
+                                        for s, _ in ps],
+                           cmds, len(targets),
+                           [s.get_command() for _, ps in targets
+                            for s, _ in ps])
+    if args.dry_run:
+        for h, pairs in targets:
+            out("%s: %s" % (h.name, "; ".join(s.set_command(v)
+                                              for s, v in pairs)))
+        out("%s doe %s -- dry run: would put back %s on %s, each read "
+            "first; nothing ran" % (PROG, name, ", ".join(sorted(set(
+                s.name for _, ps in targets for s, _ in ps))),
+                plural(len(targets), "host")))
+        return 0
+    prov = filing.Provost(st)
+    prov.require("keep what was put back")
+    _, _, failed = restore_settings(args, st, prov, doemod, name, targets)
+    return 1 if failed else 0
 
 
 def doe_check(args, doemod, cfg, name, matrix, todo, ts, per_drive, mode):
@@ -7470,6 +8055,9 @@ HINTS = [
     ("Larger jobs", "Which settings of any command matter?",
      "qd doe init NAME --from 'CMD -P {streams}' --vary streams=1..16; "
      "qd doe run NAME.json -s hosts.txt"),
+    ("Larger jobs", "Which value of a sysctl is best (and put it back)?",
+     "qd doe init NAME --from CMD --vary sysctl:KEY=LOW..HIGH; "
+     "qd doe run NAME.json -s hosts.txt --sudo"),
     ("Larger jobs", "Which of fio's settings matter on this drive?",
      "qd doe init fio; qd doe run fio-screen.json -s hosts.txt; "
      "qd doe analyze fio-screen"),
@@ -8471,12 +9059,14 @@ def build_parser():
               "analyses")
     sp.add_argument("action",
                     choices=["init", "plan", "check", "run", "status",
-                             "analyze", "next", "surface", "optimize"])
+                             "restore", "analyze", "next", "surface",
+                             "optimize"])
     sp.add_argument("target", metavar="CONFIG|NAME",
                     help="init: a starting config (fio, fio-drives), or "
                     "with --from the new design's name; "
                     "plan/check/run: a doe "
                     "config; status: a design's or a study's name; "
+                    "restore: the design's; "
                     "analyze/next/surface: the design's name; optimize: "
                     "the study's (or the design to start from)")
     add_fleet(sp, preview=0)

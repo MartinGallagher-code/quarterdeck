@@ -229,9 +229,13 @@ qd doe surface fio-screen-read-iops-ccd      # doe's response surface: where the
 qd doe optimize fio-screen -c read_iops --budget 60   # rounds until the optimum: the settings to use
 qd doe init fio-drives                      # the screen on every drive of every host (drives=)
 qd doe analyze fio-drives-screen --per drive # each drive's own effects (default: per drive model)
+qd doe init net --from 'iperf3 -c peer -J' --vary sysctl:net.core.rmem_max=212992..16777216   # a host setting
+qd doe restore net                          # put back the host settings a stopped run could not
 ```
 
-The last six are the steps of a fio tuning study, which
+The last two vary a host's own settings and put them back
+([Experimenting on a host's settings](#experimenting-on-a-hosts-settings)).
+The six before them are the steps of a fio tuning study, which
 [A fio tuning study, start to finish](fio-study.md) takes in order on
 one drive, with what to read in each answer.
 
@@ -453,6 +457,105 @@ around the settings that matter, as after the fio screen below. A
 surface needs two numbers varied, so after a screen of one number `qd
 doe next` says so and writes nothing; `qd doe analyze` gives that
 number's best level.
+
+### Experimenting on a host's settings
+
+A factor can be one of the host's own settings rather than an argument
+of the command: a sysctl, or anything with a command that reads it and
+one that sets it (QD-081). `qd doe run` reads each one on every host and
+keeps it in the store before the first point, sets every point's values
+and reads them back before it measures, and puts the values it kept
+back when it is done. Which receive buffer gives iperf3 the most
+throughput, for example:
+
+```bash
+qd doe init net --from 'iperf3 -c peer01 -J -t 10 -P {streams}' \
+    --vary streams=1..16 --vary sysctl:net.core.rmem_max=212992..16777216
+qd doe run net.json -s hosts.txt --sudo   # setting a sysctl needs root
+qd doe analyze net -c end_sum_received_bits_per_second
+```
+
+`--vary sysctl:KEY=LOW..HIGH` (or `=A,B,C`) varies a sysctl, the factor
+named by its key, and `--fix sysctl:KEY=VALUE` holds one at a value for
+the whole design. Neither needs a `{name}` in the command. The pilot
+leaves the host's settings as they are, and says so. In a config the
+same factor is
+
+```json
+{"name": "net.core.rmem_max", "levels": ["212992", "16777216"],
+ "type": "continuous", "qd_setting": "sysctl:net.core.rmem_max"}
+```
+
+and a setting that is not a sysctl is a pair of commands, `{value}`
+where the value goes in the one that sets it:
+
+```json
+{"name": "governor", "levels": ["powersave", "performance"],
+ "type": "categorical",
+ "qd_get": "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+ "qd_set": "cpupower frequency-set -g {value}"}
+```
+
+A fixed factor that is a host setting is named in
+`metadata.qd_settings` (`{"net.core.wmem_max": {"qd_setting":
+"sysctl:net.core.wmem_max"}}`) beside its value in `fixed_factors`.
+
+A run, on two hosts where `b` caps the buffer at 1000000:
+
+```
+qd doe net -- kept net.core.rmem_max on 2 hosts: net.core.rmem_max=212992
+qd doe net -- point 1/4 (streams=1 net.core.rmem_max=212992): 2/2 ok  (20261209-173910-net_1)
+qd: point 2 of net is not measured on b: net.core.rmem_max=4194304 did not take: it reads 1000000
+qd doe net -- put back (point 2 failed there): net.core.rmem_max 1000000 -> 212992 on b
+qd doe net -- point 2/4 (streams=1 net.core.rmem_max=4194304): 1/1 ok  (20261209-173913-net_2)
+...
+qd doe net -- put back (the run ended): net.core.rmem_max 4194304 -> 212992 on a
+qd doe net -- 4 of 4 points measured
+```
+
+- **Kept before anything is set.** The values read are filed in the
+  store (`qd show ds:qd.doe_settings`) before the first set, so a run
+  that dies part way still has them. A host whose settings cannot be
+  read (no such key, unreachable) runs no point, and is said; with no
+  host left, nothing is set at all.
+- **Set, then read back.** A point is measured on a host only where
+  every setting reads back as the value set. One that did not take (a
+  kernel that caps it, a set refused for want of root) is said, that
+  host is put back and does not measure that point, and the run exits
+  1. The values read back are columns beside the factors,
+  `net.core.rmem_max.actual`, in `qd show` beside each run.
+- **Put back, however it ends.** On a host as soon as a point fails
+  there (the next point sets its own values again), on every host at
+  the end, and when the run stops: on `--max-fail`'s stop and on Ctrl-C.
+  A design that sets host settings stops at either, where one that does
+  not carries on to the next point. Each put-back is read first (one
+  already at the value kept is left alone), then read back, and said; a
+  setting that cannot be put back (a host gone) is an error naming the
+  host and the setting, and the run exits 1.
+- **`qd doe restore NAME`** puts back whatever a run could not, on every
+  host the design kept values on, or only those `-s`/`-S` name, and says
+  what it changed. Run again, it changes nothing. `qd doe status NAME`
+  says where a design's settings are not put back.
+- **One design at a time.** A design whose settings another design
+  changed on a host and has not put back is refused there, naming the
+  restore to run: it would keep the other design's value as the host's
+  own. A design run again after a stop keeps the values it kept first.
+- **What may run.** Every read and set command passes the danger guard,
+  `--allow`'s list and `--read-only` as a point's command does, before
+  anything runs: `--read-only` refuses a design that sets anything, and
+  `--dry-run` lists every command each point would send. Setting most
+  settings needs root: `--sudo`, or hosts logged into as root.
+- **Settings that apply later.** Many settings take effect only for
+  what starts after the change: a socket buffer limit for new sockets,
+  a scheduler setting for new processes. Each point's command is
+  started after its settings are set, so it sees them; a server started
+  before the design (an `iperf3 -s` on the peer) does not, so restart
+  it at each point, or vary the setting on the side that the point
+  starts.
+- **Not yet.** `qd doe optimize` refuses a design that sets host
+  settings: run its follow-up with `qd doe next` and `qd doe run
+  FOLLOWUP.json --like NAME`, which set them. A value read with a
+  double quote in it cannot be kept exactly, so that host runs no point.
 
 ### A screen of fio's parameters: `qd doe init fio`
 

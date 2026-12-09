@@ -5,6 +5,65 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.55.0 — 2026-12-09
+
+A designed experiment on a host's own settings: `qd doe run` reads each
+one and keeps it in the store before the first point, sets every
+point's values and reads them back before it measures, and puts the
+kept values back however the run ends; `qd doe restore` puts back what
+a run could not (QD-081). Minor: a new kind of factor, a new action and
+new options.
+
+### Added
+- **A factor can be a host setting:** `"qd_setting": "sysctl:KEY"` on a
+  factor, or `"qd_get"` (prints the value) and `"qd_set"` (`{value}`
+  where it goes) for anything else. A fixed factor can be one too,
+  named in `metadata.qd_settings` beside its value in `fixed_factors`.
+  The command need not name it.
+- **`qd doe init NAME --from` takes `--vary sysctl:KEY=LOW..HIGH`** (or
+  `=A,B,C`) and **`--fix sysctl:KEY=VALUE`**, the factor named by its
+  key. The pilot leaves the host's settings as they are, and says so.
+- **`qd doe run` on such a design:**
+  - **reads every setting on every host** and files it in the store
+    (`qd.doe_settings`, `qd show ds:qd.doe_settings`) before anything
+    is set. A host whose read fails runs no point, and is said; with no
+    host left, nothing is set.
+  - **sets each point's values and reads them back.** A host where one
+    did not take is said, put back, and does not measure that point.
+    The values read back are a column beside each factor,
+    `NAME.actual`, in `qd show`.
+  - **puts the kept values back:** on a host as soon as a point fails
+    there, on every host at the end, on `--max-fail`'s stop and on
+    Ctrl-C (a design that sets host settings stops at either). Each is
+    read first (left alone when it is the value kept), set, read back
+    and said. One that cannot be put back is an error naming the host
+    and the setting, with the restore that puts it back.
+  - exits 1 when a host ran no point or missed one because its
+    settings did not take, or a setting was not put back.
+  - refuses a host where another design changed the same setting and
+    has not put it back, naming the restore to run.
+  - sends every read and set through the danger guard and `--allow`'s
+    list before anything runs; `--read-only` refuses the design, and
+    `--dry-run` lists what each point would set.
+- **`qd doe restore NAME [-s HOSTS]`** puts back what a run could not,
+  on every host the design kept values on or those named, says what it
+  changed, and changes nothing when run again. `qd doe status NAME`
+  says where a design's settings are not put back.
+- **docs/larger-jobs.md: "Experimenting on a host's settings"**, a
+  sysctl worked start to finish, and a row in `qd help`'s task table.
+- **`qd doe next`** carries a screen's host settings to the follow-up it
+  writes: a varied one stays a setting, one it holds goes in
+  `metadata.qd_settings`, so `qd doe run FOLLOWUP.json --like NAME` sets
+  and puts back both.
+- **tests/test_doe_settings.sh**, a new suite of 14 cases on a stand-in
+  sysctl (a file per setting on each fake host), with a mutation that
+  takes out the put-back after a failed point and shows the suite fail.
+
+### Changed
+- **`qd doe optimize` refuses a design that sets host settings**, naming
+  `qd doe next` and `qd doe run --like`, which set them: its rounds do
+  not set them yet.
+
 ## 0.54.0 — 2026-12-09
 
 `qd doe init NAME --from 'COMMAND {name}'`: a designed experiment on
