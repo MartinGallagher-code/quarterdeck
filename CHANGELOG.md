@@ -5,6 +5,68 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.54.0 — 2026-12-09
+
+`qd doe init NAME --from 'COMMAND {name}'`: a designed experiment on
+any command from one line, with a pilot run that shows every number the
+command prints, so the response is picked from what it really says
+(QD-080). Minor: a new way to use `qd doe init`, and new options.
+
+### Added
+- **`qd doe init NAME --from 'COMMAND {name} ...'`** writes `NAME.json`,
+  a doe config that `qd doe plan`, `run`, `analyze`, `next`, `surface`
+  and `optimize` take as they take any other, with the command as its
+  `metadata.qd_command`:
+  - **`--vary NAME=LOW..HIGH`** a number varied between two ends (a
+    continuous factor, kept to whole numbers, doe's `dtype: int`, when
+    both ends are); **`--vary NAME=A,B,C`** a choice (categorical);
+    **`--fix NAME=VALUE`** a `{name}` held at one value (doe's
+    `fixed_factors`). Each factor's description says which flag gave it
+    and why it is the type it is.
+  - **Refused, naming the problem, with nothing written:** a `{name}` in
+    the command that no `--vary` or `--fix` gives, a `--vary` or `--fix`
+    the command does not name, a range high end first (`8..1`), one
+    level, a choice given twice, a name that is one of qd's own columns
+    (`host`, `run`, `point`, ...), `{drive}` as a factor, and a
+    `NAME.json` there already (unless `--force`; `-o FILE` writes
+    another).
+  - **The design is `doe suggest`'s:** `--goal screen` (the default: a
+    fractional factorial or Plackett-Burman, two levels each) or
+    `--goal optimum` (a central composite or Box-Behnken, which wants
+    two numbers or more varied and no choices), within `--budget N`
+    runs (30). `metadata.qd_suggest` keeps the goal, the budget and
+    doe's reasons.
+  - **The pilot:** the command once, at every factor's middle level, on
+    the first host (and its first drive, with `{drive}`), through the
+    same danger guard as `qd run` (`--yes`), and filed nowhere. provost
+    parses its answer as `qd doe run` will, and qd lists every number it
+    found; columns repeated for each item of a list (iperf3's per-stream
+    and per-interval figures) are folded into one line, and can still be
+    named. `--maximize COL` or `--minimize COL` names the response; with
+    neither, qd asks at the terminal, and off a terminal fails naming
+    those flags. `--no-pilot` runs nothing, and then a response has to
+    be named.
+  - **What it wrote, and how long it will take:** the factors and their
+    levels, the design and doe's reason, the response and its value at
+    the pilot, and the pilot's time times the points over how many run
+    at once (hosts, `--jobs`, and each drive in turn). A pilot over 20 s
+    sets `metadata.qd_timeout` to three times its time.
+- **docs/larger-jobs.md: "Any command: `qd doe init --from`"**, worked
+  on iperf3, and a row in `qd help`'s task table.
+- **tests/test_doe_from.sh**, a new suite of 13 cases on a stand-in
+  command, and on the real doe where it is installed. The stand-in doe
+  in tests/test_helper.bash gained doe's rule for a screen
+  (Plackett-Burman or fractional factorial, and the resolution).
+
+### Fixed
+- **`qd doe next` on a screen with one number to vary** says why there
+  is no surface to fit, and what to do (`--factors A,B` to vary another
+  of the screen's numbers, or `qd doe analyze` for the one's best
+  level), and writes nothing. Before, it asked doe for a central
+  composite of one factor, and doe generate failed with a pyDOE3
+  traceback. `qd doe init --from` makes a screen of one number easy to
+  start, so it is caught here.
+
 ## 0.53.0 — 2026-12-08
 
 `qd doe check`: is each host ready for a design's points, before the

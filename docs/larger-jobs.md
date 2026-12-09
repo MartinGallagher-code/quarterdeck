@@ -221,6 +221,7 @@ qd doe status iperf                         # which points are measured
 qd doe analyze iperf -c mbps                # doe's main effects, interactions, ANOVA, power
 qd doe analyze iperf -c mbps --optimize     # and its recommended settings
 qd doe analyze iperf -c mbps --report       # and keep doe's plots and HTML report
+qd doe init net --from 'iperf3 -c peer -J -P {streams}' --vary streams=1..16   # any command: a pilot, then a config
 qd doe init fio                             # a starting config: a screen of fio's settings
 qd doe next fio-screen -c read_iops         # a CCD/Box-Behnken follow-up on its big factors
 qd doe run fio-screen-read-iops-ccd.json --like fio-screen   # where the screen ran
@@ -333,6 +334,125 @@ plain means of the points measured, worked out by qd's engine; a point
 not measured is left out of every mean and shows as a gap, never as
 zero. Significance, ANOVA and the fitted models are doe's: its report
 is linked from the page once `--report` has kept one in the cache.
+
+### Any command: `qd doe init --from`
+
+Which settings of any command matter, or where its best setting is,
+without writing a config first (QD-080). Name the command with a
+`{name}` for each setting, and give each one its range or its choices:
+
+```bash
+qd doe init net --from 'iperf3 -c peer01 -J -t 10 -P {streams} -w {window}K' \
+    --vary streams=1..16 --vary window=64..4096   # a pilot, then net.json
+qd doe plan net.json                # the points doe lays out
+qd doe run net.json -s hosts.txt    # needs nothing after --: the config holds the command
+qd doe analyze net                  # which settings matter
+```
+
+The config it writes is an ordinary doe config, which `qd doe plan`,
+`run`, `analyze`, `next`, `surface` and `optimize` take as they take any
+other: the command is its `metadata.qd_command`, and the response its
+`responses`, with the provost column that gives it.
+
+- **`--vary NAME=LOW..HIGH`** varies a number between two ends: a
+  continuous factor, which doe keeps to whole numbers (`dtype: int`)
+  when both ends are whole numbers, so `-P {streams}` is never asked
+  for 8.5 streams. **`--vary NAME=A,B,C`** varies a choice (a
+  categorical factor), and **`--fix NAME=VALUE`** holds a `{name}` at
+  one value (doe's `fixed_factors`), as `--set` does for `qd doe init
+  fio`. Each factor's description in the config says which flag gave
+  it and why it is the type it is.
+- **Everything has to match.** Every `{name}` in the command needs a
+  `--vary` or a `--fix`, and every `--vary` and `--fix` a `{name}` in
+  the command. A range with its high end first (`8..1`), a single
+  level, a choice given twice, and a name qd keeps for its own columns
+  (`host`, `run`, `point`, ...) are each refused, naming the problem,
+  and nothing is written. `{drive}` is not a factor: with `drives=` it
+  is each drive's path, as in `qd doe run`. A `NAME.json` there already
+  is refused unless `--force`; `-o FILE` writes another file.
+- **The design is `doe suggest`'s.** `--goal screen` (the default) asks
+  it for a screen, which tries two levels of each setting (a fractional
+  factorial or a Plackett-Burman), so a factor with three choices is
+  refused. `--goal optimum` asks for a response surface (a central
+  composite or a Box-Behnken), which wants two or more numbers varied
+  and no choices; it is refused if doe, within the budget, chooses
+  anything else. `--budget N` (30) is the most runs doe may plan for.
+  The config's `metadata.qd_suggest` keeps the goal, the budget and
+  doe's reasons for the design, and the output says them.
+
+**The pilot.** Before it writes anything, `qd doe init --from` runs the
+command once, at the middle level of every factor (the first of a
+choice), on the first host, and with `{drive}` on its first drive. It
+goes through the same danger guard as `qd run` (a `/dev/` target, or a
+word such as `--truncate`, needs `--yes`), and is filed nowhere: provost
+parses its answer exactly as `qd doe run` will, in a scratch store that
+is removed after. qd lists every number provost found, so the response
+can be chosen from what the command really prints:
+
+```
+qd doe net -- the pilot: the command once, at the middle levels, on vm; nothing is kept (--no-pilot leaves it out):
+  iperf3 -c 127.0.0.1 -J -t 2 -P 8 -w 2080K
+  the numbers provost found in its answer (2.01 s):
+    #   column                                     value
+     1  start.timestamp.timesecs                   1796833209
+    ...
+    24  end.sum_sent.bits_per_second               93882878025.583344
+    25  end.sum_sent.retransmits                   34
+    ...
+    30  end.sum_received.bits_per_second           93878845122.9612
+    ...
+    and 372 more, one for each item of a list (start.connected.*, intervals.*, end.streams.*): any of them can be named
+```
+
+Columns that repeat once for each item of a list (iperf3's per-stream
+and per-interval figures) are folded into the last line, and can still
+be named. **`--maximize COL`** or **`--minimize COL`** names the
+response (several may be named, each once). With neither, qd asks at
+the terminal which number to improve (its `#` or its column) and
+whether higher is better. Off a terminal nothing can be asked, so it
+fails, naming the flags, and writes nothing. A pilot that fails, or
+whose answer holds no number, writes nothing either, and says why.
+**`--no-pilot`** runs nothing; then `--maximize` or `--minimize` has to
+name the response, and how long the design takes is not known.
+
+Then qd says what it wrote: each factor and its levels, the design and
+doe's reason for it, the response (with its value at the pilot), the
+pilot itself, and **how long** the design should take: the pilot's
+time, times the points, over how many run at once (the hosts, `--jobs`
+at a time, and with `drives=` each drive in turn). A point at other
+levels may take longer than the middle's, so a pilot longer than 20 s
+sets `metadata.qd_timeout` to three times its time (or a `--timeout`
+over 60 s, to that), which `qd doe run` then uses as its `--timeout`.
+
+On iperf3 over loopback, the design above, run and analysed:
+
+```
+qd doe -- wrote net.json: fractional-factorial, 2 factors, 4 points (--goal screen: which settings matter)
+  factor   levels      what
+  streams  1 .. 16     whole numbers
+  window   64 .. 4096  whole numbers
+  ...
+  how long   about 8s: 4 points x 2.01 s, the pilot's time, one point after
+             another, each on 1 host at once
+
+qd doe -- net: end.sum_received.bits_per_second per point (median over the hosts that answered)
+  point  factors                 samples  end.sum_received.bits_per_second
+      1  streams=1 window=4096         1                       19708567724
+      2  streams=1 window=64           1                       21705114088
+      3  streams=16 window=4096        1                       70706702422
+      4  streams=16 window=64          1                       83679422233
+  ...
+  end_sum_received_bits_per_second  big: streams 88% (max 16)
+                                    then: window 12%
+```
+
+With two factors doe's fractional factorial is the whole two-by-two:
+four points, each the corner of a square. `qd doe next net -c
+end_sum_received_bits_per_second` takes it on to a central composite
+around the settings that matter, as after the fio screen below. A
+surface needs two numbers varied, so after a screen of one number `qd
+doe next` says so and writes nothing; `qd doe analyze` gives that
+number's best level.
 
 ### A screen of fio's parameters: `qd doe init fio`
 

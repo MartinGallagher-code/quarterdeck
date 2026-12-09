@@ -5405,6 +5405,12 @@ def cmd_doe(args):
     if sets and what != "init":
         die("--set holds a fixed factor in the config qd doe init writes; "
             "for a config already written, edit its fixed_factors")
+    if what == "init" and getattr(args, "from_cmd", None) is not None:
+        return doe_init_from(args, doemod)
+    for dest, flag in FROM_FLAGS:
+        if getattr(args, dest, None):
+            die("%s is for qd doe init NAME --from 'COMMAND {name}', which "
+                "writes a config for any command" % flag)
     if what == "init":
         path, cfg = doemod.init(args.target, sets=sets)
         reps = (cfg.get("settings") or {}).get("block_count") or 1
@@ -5560,6 +5566,306 @@ def cmd_doe(args):
         return doe_optimize(args, st, doemod)
     die("unknown doe action %r (init, plan, check, run, status, analyze, "
         "next, surface, optimize)" % what)
+
+
+# the flags only `qd doe init NAME --from COMMAND` takes (QD-080)
+FROM_FLAGS = (("vary", "--vary"), ("fix", "--fix"), ("goal", "--goal"),
+              ("directions", "--maximize/--minimize"),
+              ("no_pilot", "--no-pilot"), ("force", "--force"))
+
+
+def doe_init_from(args, doemod):
+    """qd doe init NAME --from COMMAND --vary ... (QD-080): a designed
+    experiment on any command, from one line.  The factors are the
+    command's {name}s, their ranges --vary's (and --fix's, what is held);
+    doe suggest chooses the design for their number and --goal; a pilot
+    runs the command once at the middle levels, on the first host, so the
+    numbers provost reads in its answer can be offered as the response;
+    then NAME.json is written, every choice in it explained, and the plan:
+    its points and how long they will take, from the pilot's time."""
+    import json
+    import math
+    import textwrap
+    name = args.target
+    if doemod.design_name({"metadata": {"name": name}}, "") != name:
+        die("qd doe init %s --from: a design's name is lower-case letters, "
+            "digits, '.', '_' and '-' (%s, say)" % (
+                name, doemod.design_name({"metadata": {"name": name}}, "")))
+    path = args.output or name + ".json"
+    if os.path.exists(path) and not args.force:
+        die("%s is there already: move it, -o another file, or --force to "
+            "write over it" % path)
+    if getattr(args, "sets", None):
+        die("--set holds a fixed factor of a ready-made config (qd doe init "
+            "fio); with --from, --fix NAME=VALUE holds one")
+    for on, flag in ((args.dry_run, "--dry-run"), (args.every, "--every"),
+                     (args.count not in (None, 1), "--count"),
+                     (getattr(args, "like", None), "--like"),
+                     (args.redo, "--redo"), (args.blocks_by, "--blocks-by")):
+        if on:
+            die("qd doe init --from writes a config, running the command "
+                "once only, at its pilot: it takes no %s (--no-pilot runs "
+                "nothing)" % flag)
+    template = args.from_cmd.strip()
+    factors, fixed = doemod.from_factors(template, args.vary, args.fix)
+    goal = args.goal or "screen"
+    budget = doemod.BUDGET if args.budget is None else args.budget
+    if budget < 1:
+        die("--budget wants a number of runs above 0")
+    doemod.check_goal(factors, goal)
+    wants, seen = [], set()
+    for optimize, item in args.directions or ():
+        for col in [c.strip() for c in item.split(",") if c.strip()]:
+            if col in seen:
+                die("%s is named twice as a response" % col)
+            seen.add(col)
+            wants.append((col, optimize, "as --%s %s said" % (optimize,
+                                                              col)))
+    if (args.directions or []) and not wants:
+        die("--maximize and --minimize name a column: --maximize COL")
+    if args.no_pilot and not wants:
+        die("--no-pilot: then --maximize COL or --minimize COL names the "
+            "response, the number to improve (the column qd show gives "
+            "it): without the pilot there is nothing to choose it from")
+    sug = doemod.suggestion(
+        len(factors), budget, goal,
+        sum(1 for f in factors if f["type"] == "categorical"))
+    if goal == "optimum" and sug["operation"] not in doemod.SURFACES:
+        die("doe suggest, for %s with a budget of %d runs, chose %s, not a "
+            "central composite or Box-Behnken, which qd doe surface and "
+            "optimize fit:\n  %s\n(%s)" % (
+                plural(len(factors), "numeric factor"), budget,
+                sug["operation"].replace("_", " "), "\n  ".join(sug["why"]),
+                "a surface needs two numbers varied" if len(factors) < 2
+                else "a larger --budget gives it room for one"))
+    # doe lays the design out before anything runs: a config it refuses
+    # costs no pilot, and the plan's count is doe's own, not an estimate
+    draft = doemod.from_config(name, template, factors, fixed, goal, budget,
+                               sug, [])
+    npoints = len(doemod.points(doemod.generate(draft,
+                                                doemod.seed_of(draft))))
+    hosts = per_drive = None
+    pilot, found, took, timeout = None, None, None, None
+    if not args.no_pilot:
+        hosts = collect(args)
+        pilot, found, took = doe_pilot(args, doemod, name, template, factors,
+                                       fixed, hosts)
+        if took * 3 > 60 or args.timeout > 60:
+            # a point at other levels may take longer than the middle's:
+            # three times the pilot before it is stopped, or --timeout
+            timeout = max(int(math.ceil(took * 3)), int(args.timeout))
+        per_drive = drivesmod.uses(template)
+    elif args.timeout > 60:
+        timeout = int(args.timeout)
+    if found is not None:
+        names = [c for c, _ in found]
+        bad = [c for c, _, _ in wants if c not in names]
+        if bad:
+            listed, folded, groups = doemod.fold_columns(names)
+            die("%s %s not a number the pilot found; it found %s%s" % (
+                ", ".join(bad), "is" if len(bad) == 1 else "are",
+                ", ".join(listed or names), (", and %d more in %s" % (
+                    len(folded), ", ".join(groups)))
+                if listed and folded else ""))
+        if not wants:
+            wants = ask_responses(doemod, found)
+    values = dict(found or ())
+    cfg = doemod.from_config(
+        name, template, factors, fixed, goal, budget, sug,
+        [(c, o, values.get(c), how) for c, o, how in wants], timeout,
+        pilot)
+    write_text(path, json.dumps(cfg, indent=2) + "\n")
+    lines = ["%s doe -- wrote %s: %s, %s, %s (--goal %s: %s)" % (
+        PROG, path, sug["operation"].replace("_", "-"),
+        plural(len(factors), "factor"), plural(npoints, "point"), goal,
+        doemod.GOAL_WORDS[goal])]
+    rows = [[f["name"], " .. ".join(f["levels"]) if f["type"] != "categorical"
+             else " / ".join(f["levels"]),
+             "whole numbers" if f.get("dtype") == "int" else
+             "numbers" if f["type"] != "categorical" else "choices"]
+            for f in factors]
+    rows += [[k, v, "held fixed"] for k, v in sorted(fixed.items())]
+    lines.extend(render.render_rows(["factor", "levels", "what"], rows,
+                                    width=width_of(args), indent="  "))
+    wrap = max(40, min(width_of(args) or 80, 100) - 2)
+    said = [
+        ("design", "%s, doe suggest's choice for %s and a budget of %d "
+         "runs%s: %s" % (
+             sug["operation"].replace("_", " "),
+             plural(len(factors), "factor"), budget,
+             (" (it estimated %d; doe generate lays out %d)" % (
+                 sug["estimated"], npoints))
+             if sug["estimated"] not in (None, npoints) else "",
+             " ".join(sug["why"][1:] + sug["notes"] or sug["why"]))),
+        ("response", "; ".join(
+            "%s%s, %sd%s" % (
+                r["name"], "" if r["name"] == r["column"] else
+                " (column %s)" % r["column"], r["optimize"],
+                (", %s at the pilot" % values[r["column"]])
+                if r["column"] in values else "")
+            for r in cfg["responses"]))]
+    if pilot:
+        said.append(("pilot", "%s on %s, at %s: %s" % (
+            "%.2f s" % took, pilot["host"], " ".join(
+                "%s=%s" % kv for kv in sorted(pilot["levels"].items())),
+            pilot["command"])))
+        rounds = int(math.ceil(len(hosts) / float(args.jobs)))
+        drives = max([len(drivesmod.drives_of(h)) for h in hosts] or [1]) \
+            if per_drive else 1
+        said.append(("how long", "about %s: %s x %.2f s, the pilot's time, "
+                     "one point after another%s%s" % (
+                         est_dur(npoints * took * rounds * drives),
+                         plural(npoints, "point"), took,
+                         (", each on %d hosts %d at a time (--jobs)" % (
+                             len(hosts), args.jobs)) if rounds > 1 else
+                         (", each on %s at once" % plural(len(hosts), "host")),
+                         (", each drive in turn (%d a host)" % drives)
+                         if drives > 1 else "")))
+    else:
+        said.append(("how long", "not known: --no-pilot ran nothing to time"))
+    if timeout:
+        said.append(("timeout", "%d s a point (metadata.qd_timeout): %s" % (
+            timeout, "--timeout" if timeout == int(args.timeout) else
+            "three times the pilot's time")))
+    said.append(("command", template))
+    for head, text in said:
+        lines.extend(textwrap.wrap(
+            text, wrap, initial_indent="  %-10s " % head,
+            subsequent_indent=" " * 13, break_on_hyphens=False))
+    lines.append("  The reason for each factor, level and response, and doe's "
+                 "for its design, are in %s." % path)
+    lines.extend(next_steps([
+        ("%s doe plan %s" % (PROG, path), "the points doe lays out"),
+        ("%s doe run %s -s hosts.txt" % (PROG, path),
+         "measure them, the command at each"),
+        ("%s doe analyze %s" % (PROG, name),
+         "which settings matter" if goal == "screen" else
+         "what moves the response; then %s doe surface %s" % (PROG, name))]))
+    sys.stdout.write(render.page(lines))
+    return 0
+
+
+def doe_pilot(args, doemod, name, template, factors, fixed, hosts):
+    """The pilot of `qd doe init --from` (QD-080): the command once, at
+    every factor's middle level, on the first host (its first drive, for a
+    command naming {drive}), past the danger guard as a design's points
+    are.  provost reads the answer in a scratch store that is gone
+    afterwards, so nothing is kept anywhere.  Returns (the pilot as the
+    config keeps it, [(column, value)] of the numbers provost found, its
+    seconds); dies when it did not answer ok, or answered no number."""
+    mids = [(f["name"], doemod.middle(f)) for f in factors]
+    command = doemod.substitute(template, mids, sorted(fixed.items()))
+    drivesmod.check(hosts[:1], template, [n for n, _ in mids] + list(fixed))
+    per_drive = drivesmod.uses(template)
+    on = drivesmod.targets(hosts[:1])[:1] if per_drive else hosts[:1]
+    shown = drivesmod.fill(command, on[0]) if per_drive else command
+    check_danger(shown, args.yes, again="%s doe init %s --from %s ... --yes" %
+                 (PROG, name, shlex.quote(template)))
+    out("%s doe %s -- the pilot: the command once, at the middle levels, on "
+        "%s; nothing is kept (--no-pilot leaves it out):\n  %s" % (
+            PROG, name, drivesmod.target_label(on[0].name,
+                                               drivesmod.drive_of(on[0]))
+            if per_drive else on[0].name, shown))
+    sys.stdout.flush()
+    work = tempfile.mkdtemp(prefix="qd-pilot-")
+    saved = (args.store, args.no_store)
+    args.store, args.no_store = work, False
+    try:
+        job = fleet_run(args, on, command, name, per_drive=per_drive)
+        t = job.table
+    finally:
+        args.store, args.no_store = saved
+        shutil.rmtree(work, ignore_errors=True)
+    r = job.last[0]
+    if r.outcome != fleet.OK:
+        why = render.clip(r.error(), 200) or (
+            ("exit %s" % r.rc) if r.rc not in (None, 0) else "")
+        die("the pilot did not answer ok on %s: %s%s. Nothing was written: "
+            "%s, or with --no-pilot name the response (--maximize COL)" % (
+                r.host.name, r.outcome, (" (%s)" % why) if why else "",
+                "give it a longer --timeout" if r.outcome == fleet.TIMEOUT
+                else "fix the command"))
+    ok = t.derive(rows=query.where(t, ["status=ok"]))
+    own = set(["run", "host", "pass", "attempt"])
+    for h in on:
+        for k, _ in h.attrs:
+            own.update([k, "attr_" + k])
+    found = []
+    for c in data_columns(t):
+        if c in own or not ok.has(c) or ok.kind(c) != "num":
+            continue
+        vals = [row[ok.index(c)] for row in ok.rows if row[ok.index(c)]]
+        found.append((c, vals[0] + ("" if len(vals) == 1 else
+                                    " (first of %d rows)" % len(vals))))
+    if not found:
+        got = [c for c in data_columns(t) if c not in own]
+        die("provost found no number in the pilot's answer%s: a response "
+            "is a number the command prints. Have it print one (iperf3 -J, "
+            "fio --output-format=json), or with --no-pilot name the column "
+            "(--maximize COL)" % ((" (its columns: %s)" % ", ".join(got))
+                                  if got else ", which was empty"))
+    values = dict(found)
+    listed, folded, groups = doemod.fold_columns([c for c, _ in found])
+    if not listed:
+        listed, folded = [c for c, _ in found], []
+    lines = ["  the numbers provost found in its answer (%.2f s):" %
+             (r.duration or 0.0)]
+    lines.extend(render.render_rows(
+        ["#", "column", "value"],
+        [[str(i + 1), c, values[c]] for i, c in enumerate(listed)],
+        numeric=[0], max_cell=120, width=width_of(args), indent="    "))
+    if folded:
+        lines.append("    and %d more, one for each item of a list (%s): "
+                     "any of them can be named" % (len(folded),
+                                                   ", ".join(groups)))
+    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.flush()
+    pilot = {"host": on[0].name, "seconds": round(r.duration or 0.0, 2),
+             "levels": dict(mids), "command": shown}
+    if per_drive:
+        pilot["drive"] = drivesmod.drive_of(on[0])
+    return pilot, found, r.duration or 0.0
+
+
+def ask_responses(doemod, found):
+    """The response, asked at a terminal: which of the pilot's numbers to
+    improve, and which way.  Off a terminal, refused, naming the flag."""
+    from . import firstrun
+    names = [c for c, _ in found]
+    listed, folded, groups = doemod.fold_columns(names)
+    if not listed:
+        listed, folded = names, []
+    if not firstrun.at_terminal():
+        die("which number is the response? --maximize COL or --minimize COL "
+            "(the pilot found %s%s): nothing is asked, as nothing is "
+            "attached to this terminal, and nothing was written" % (
+                ", ".join(listed), (", and %d more in %s" % (
+                    len(folded), ", ".join(groups))) if folded else ""))
+    while True:
+        a = firstrun.ask("  which to improve? its # or column (several: "
+                         "1,3): ")
+        if a is None:
+            die("no response chosen: nothing was written")
+        picked, bad = [], []
+        for w in [w.strip() for w in a.split(",") if w.strip()]:
+            if w.isdigit() and 1 <= int(w) <= len(listed):
+                w = listed[int(w) - 1]
+            if w not in names:
+                bad.append(w)
+            elif w not in picked:
+                picked.append(w)
+        if picked and not bad:
+            break
+        out("  %s: a # from 1 to %d, or a column the pilot found" % (
+            ", ".join(bad) or "nothing chosen", len(listed)))
+    got = []
+    for c in picked:
+        up = firstrun.agree("  %s: is higher better (maximize it)?" % c)
+        if up is None:
+            die("no direction for %s: nothing was written" % c)
+        got.append((c, "maximize" if up else "minimize",
+                    "as chosen at the pilot"))
+    return got
 
 
 def doe_sels(args, st, doemod, name, cfg, one=None):
@@ -5770,6 +6076,24 @@ def doe_next(args, st, doemod):
             "or Box-Behnken varies numbers (--factors names numeric ones)"
             % (rname, "chosen factors are" if picked else
                "big factors are", ", ".join(said) or "not numeric"))
+    if len(varied) < doemod.MIN_FACTORS:
+        # doe lays out no central composite or Box-Behnken over one factor
+        # (pyDOE3 fails on it): a screen of one number, which qd doe init
+        # --from makes easy, has no surface to follow it (QD-080)
+        only = varied[0].get("name")
+        others = [f.get("name") for f in cfg.get("factors") or []
+                  if doemod.numeric(f) and f.get("name") != only]
+        die("nothing to fit a surface over but %s: a central composite or "
+            "Box-Behnken varies two numbers or more. %s" % (
+                only, ("--factors names one; name another of the screen's "
+                       "numbers too (--factors %s,%s)" % (only, others[0]))
+                if picked and others else
+                ("%s is the only number that moved %s in the screen; "
+                 "--factors %s,%s varies %s too" % (
+                     only, rname, only, others[0], others[0]))
+                if others else
+                ("the screen varied no other number: %s doe analyze %s -c "
+                 "%s gives %s's best level" % (PROG, screen, rname, only))))
     budget = 30 if args.budget is None else args.budget
     if budget < 1:
         die("--budget wants a number of runs above 0")
@@ -7143,6 +7467,9 @@ HINTS = [
      "qd campaign new NAME -s hosts.txt --by rack -- CMD; qd campaign run NAME"),
     ("Larger jobs", "Which settings matter, and how much?",
      "qd doe run design.json -s hosts.txt -- 'CMD {factor}'; qd doe analyze ..."),
+    ("Larger jobs", "Which settings of any command matter?",
+     "qd doe init NAME --from 'CMD -P {streams}' --vary streams=1..16; "
+     "qd doe run NAME.json -s hosts.txt"),
     ("Larger jobs", "Which of fio's settings matter on this drive?",
      "qd doe init fio; qd doe run fio-screen.json -s hosts.txt; "
      "qd doe analyze fio-screen"),
@@ -8146,7 +8473,8 @@ def build_parser():
                     choices=["init", "plan", "check", "run", "status",
                              "analyze", "next", "surface", "optimize"])
     sp.add_argument("target", metavar="CONFIG|NAME",
-                    help="init: a starting config (fio, fio-drives); "
+                    help="init: a starting config (fio, fio-drives), or "
+                    "with --from the new design's name; "
                     "plan/check/run: a doe "
                     "config; status: a design's or a study's name; "
                     "analyze/next/surface: the design's name; optimize: "
@@ -8159,6 +8487,34 @@ def build_parser():
                     help="init: hold the fixed factor NAME at VALUE in the "
                     "config it writes (filename=/mnt/nvme1/qd-fio.dat, "
                     "size=4G); once for each")
+    sp.add_argument("--from", dest="from_cmd", metavar="COMMAND",
+                    help="init NAME: a config for any command, its "
+                    "settings as {name}s ('iperf3 -c peer -P {streams}'); "
+                    "writes NAME.json")
+    sp.add_argument("--vary", action="append", metavar="NAME=LOW..HIGH",
+                    help="init --from: {NAME} varies over a range of numbers, "
+                    "or over choices (NAME=a,b,c); once for each")
+    sp.add_argument("--fix", action="append", metavar="NAME=VALUE",
+                    help="init --from: {NAME} is held at VALUE; once for "
+                    "each")
+    sp.add_argument("--goal", choices=["screen", "optimum"],
+                    help="init --from: screen, which settings matter "
+                    "(default), or optimum, the best settings: what doe "
+                    "suggest chooses the design for")
+    sp.add_argument("--maximize", action="append", dest="directions",
+                    type=lambda c: ("maximize", c), metavar="COL",
+                    help="init --from: the response, a column the pilot "
+                    "found, and higher is better (else it asks)")
+    sp.add_argument("--minimize", action="append", dest="directions",
+                    type=lambda c: ("minimize", c), metavar="COL",
+                    help="init --from: the response, lower is better")
+    sp.add_argument("--no-pilot", action="store_true",
+                    help="init --from: run nothing first (the pilot runs the "
+                    "command once, at the middle levels, on the first host, "
+                    "to find the response's column); needs --maximize or "
+                    "--minimize")
+    sp.add_argument("--force", action="store_true",
+                    help="init --from: write over a NAME.json already there")
     sp.add_argument("--seed", type=int, help="doe's run-order seed")
     sp.add_argument("--blocks-by", metavar="ATTR",
                     help="run the design's blocks on host groups by ATTR")
@@ -8177,7 +8533,8 @@ def build_parser():
                     help="next: the factors to vary (default: the big "
                     "numeric ones, 2 to 4)")
     sp.add_argument("--budget", type=int, metavar="N",
-                    help="next: the runs doe suggest may plan for (30); "
+                    help="init --from, next: the runs doe suggest may plan "
+                    "for (30); "
                     "optimize: the runs it may make in all, never more "
                     "(needed)")
     sp.add_argument("--confirm-runs", type=positive, default=3, metavar="N",
@@ -8191,7 +8548,8 @@ def build_parser():
                     help="optimize: stop once a confirmed round improves "
                     "the best by under PCT%% (2)")
     sp.add_argument("-o", "--output", metavar="FILE",
-                    help="next: the follow-up config (default NAME.json)")
+                    help="init --from, next: the config written "
+                    "(default NAME.json)")
     sp.add_argument("--like", metavar="DESIGN",
                     help="run, check: on the hosts (and drives) DESIGN ran "
                     "on, holding what it held")
