@@ -53,7 +53,7 @@ command prints, so the response is picked from what it really says
     sets `metadata.qd_timeout` to three times its time.
 - **docs/larger-jobs.md: "Any command: `qd doe init --from`"**, worked
   on iperf3, and a row in `qd help`'s task table.
-- **tests/test_doe_from.sh**, a new suite of 12 cases on a stand-in
+- **tests/test_doe_from.sh**, a new suite of 13 cases on a stand-in
   command, and on the real doe where it is installed. The stand-in doe
   in tests/test_helper.bash gained doe's rule for a screen
   (Plackett-Burman or fractional factorial, and the resolution).
