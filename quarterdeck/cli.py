@@ -9695,7 +9695,17 @@ def main(argv=None):
         sys.stdout.write(START)
         return 0
     try:
-        args = parser.parse_args(argv)
+        args, extra = parser.parse_known_args(argv)
+        # qd doe's CONFIG|NAME may be left out (qd doe init --list), and
+        # argparse before Python 3.13 fills such a positional before the
+        # options in front of it are read: `qd doe run --sudo net.json`
+        # leaves net.json over.  It is the target (QD-082).
+        if (extra and getattr(args, "fn", None) is cmd_doe and
+                getattr(args, "target", "") is None and len(extra) == 1 and
+                not extra[0].startswith("-")):
+            args.target, extra = extra[0], []
+        if extra:
+            parser.error("unrecognized arguments: %s" % " ".join(extra))
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
     if getattr(args, "no_fetch", False):

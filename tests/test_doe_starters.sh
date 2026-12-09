@@ -454,6 +454,12 @@ t_a_value_only_you_know_is_refused_until_given() {
     assert_contains "$(cat err)" "peer"
     qd doe init tcp --set peer=b --force > out
     assert_contains "$(cat out)" "peer         b"
+    # the config after an option is still the config: argparse before
+    # Python 3.13 fills an optional positional too soon (CI's 3.6 and 3.9)
+    assert_contains "$(qd doe plan --name tcp2 tcp-screen.json)" "tcp2: 16 points"
+    qdf_rc doe run --dry-run tcp-screen.json extra -S a 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "unrecognized arguments:"
     assert_contains "$(qd doe plan tcp-screen.json)" "16 points"
     assert_not_contains "$(qd doe plan tcp-screen.json)" "Still to give"
     # a value given already is kept in what to run next
