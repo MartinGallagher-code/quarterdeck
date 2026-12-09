@@ -51,7 +51,11 @@ new options.
   says where a design's settings are not put back.
 - **docs/larger-jobs.md: "Experimenting on a host's settings"**, a
   sysctl worked start to finish, and a row in `qd help`'s task table.
-- **tests/test_doe_settings.sh**, a new suite of 13 cases on a stand-in
+- **`qd doe next`** carries a screen's host settings to the follow-up it
+  writes: a varied one stays a setting, one it holds goes in
+  `metadata.qd_settings`, so `qd doe run FOLLOWUP.json --like NAME` sets
+  and puts back both.
+- **tests/test_doe_settings.sh**, a new suite of 14 cases on a stand-in
   sysctl (a file per setting on each fake host), with a mutation that
   takes out the put-back after a failed point and shows the suite fail.
 

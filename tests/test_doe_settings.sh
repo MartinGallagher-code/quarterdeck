@@ -386,6 +386,33 @@ PYEOF
     assert_contains "$(cat err)" "net sets host settings ($KEY), which optimize does not set yet"
 }
 
+t_doe_next_carries_the_settings_on() {
+    setup_settings
+    # a third factor, a sysctl the bench does not feel: held in the
+    # follow-up, where the one it feels is varied
+    for h in a b; do echo "$OWN" > "$FAKE_ROOT/$h/sysctl/net.core.wmem_max"; done
+    "$PY" - net.json <<'PYEOF'
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["factors"].append({"name": "net.core.wmem_max", "type": "continuous",
+                     "levels": ["212992", "4194304"],
+                     "qd_setting": "sysctl:net.core.wmem_max"})
+json.dump(c, open(sys.argv[1], "w"))
+PYEOF
+    qdf_rc doe run net.json -S a,b -q > /dev/null 2>&1
+    assert_status "$QD_RC" 0
+    qd_rc doe next net -c mbps > out 2> err
+    assert_status "$QD_RC" 0
+    assert_file_exists net-mbps-ccd.json
+    assert_eq "$("$PY" -c 'import json; c = json.load(open("net-mbps-ccd.json")); print([(f["name"], f.get("qd_setting")) for f in c["factors"]], c["fixed_factors"], c["metadata"]["qd_settings"])')" \
+        "[('$KEY', 'sysctl:$KEY'), ('streams', None)] {'net.core.wmem_max': '$OWN'} {'net.core.wmem_max': {'qd_setting': 'sysctl:net.core.wmem_max'}}"
+    # run where the screen ran, it sets both: the held one at every point
+    qdf_rc doe run net-mbps-ccd.json --like net --dry-run > out 2> err
+    assert_status "$QD_RC" 0
+    assert_contains "$(cat out)" "plan: holds net.core.wmem_max at $OWN at every point: sysctl -w net.core.wmem_max=$OWN"
+    assert_contains "$(cat out)" "plan: reads $KEY, net.core.wmem_max on each host before the first point"
+}
+
 # The suite can fail: with the put-back after a failed point taken out,
 # the case that fails a point sees it go.
 t_mutation_without_the_failed_point_put_back_fails() {
@@ -418,6 +445,7 @@ run_test "--dry-run says what it would set"                    t_a_dry_run_says_
 run_test "a get/set command pair, and a held setting"          t_a_command_pair_and_a_held_setting
 run_test "init --from --vary sysctl:KEY=LOW..HIGH"             t_init_from_varies_a_sysctl
 run_test "optimize refuses a design that sets host settings"   t_optimize_refuses_a_design_that_sets_host_settings
+run_test "doe next carries the settings to its follow-up"     t_doe_next_carries_the_settings_on
 run_test "mutation: no put-back after a failed point fails"    t_mutation_without_the_failed_point_put_back_fails
 
 finish
