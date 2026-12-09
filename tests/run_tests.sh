@@ -58,7 +58,7 @@ usage() { sed -n '5,25p' run_tests.sh | sed 's/^# \{0,1\}//'; }
 # would have taken about 15.
 # A run's last line, `seconds:`, gives every suite's, to measure them
 # again from.
-TIMES="demo:420 doe:245 doe_fio:260 doe_next:441 doe_surface:276 peers:144 web:185 via:210 run:218 xstore:27 local:113 compare:93 ask:70 probe:181 operator:78 report:34 campaign:57 rm:23 do:57 remote:39 preamble:78 view:26 changes:110 pacing:110 store:34 stop:34 policy:32 read:20 join:24 ssh:44 export:20 runner:28 split:14 diff:14 check:93 analyze:4 cleanup:2 concepts:2 help:11 coverage:32 odd:64 again:78 survey:444 setup:18 saved:50 study:104 doe_optimize:789 fio_study:543 doe_drives:963 doe_check:61"
+TIMES="demo:420 doe:245 doe_fio:260 doe_next:441 doe_surface:276 peers:144 web:185 via:210 run:218 xstore:27 local:113 compare:93 ask:70 probe:181 operator:78 report:34 campaign:57 rm:23 do:57 remote:39 preamble:78 view:26 changes:110 pacing:110 store:34 stop:34 policy:32 read:20 join:24 ssh:44 export:20 runner:28 split:14 diff:14 check:93 analyze:4 cleanup:2 concepts:2 help:11 coverage:32 odd:64 again:78 survey:444 setup:18 saved:50 study:104 doe_optimize:789 fio_study:543 doe_drives:963 doe_check:61 doe_from:150"
 UNLISTED=30
 
 # With --shard K/N, a suite listed here is split into that many parts (or

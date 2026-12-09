@@ -3,6 +3,7 @@
 """Designed experiments on a fleet: doe designs and analyses, qd measures.
 
     qd doe init fio --set filename=FILE      a starting config: fio's screen
+    qd doe init NAME --from 'CMD {x}' --vary x=1..16   any command's
     qd doe plan CONFIG.json                  the design doe makes of it
     qd doe check CONFIG.json -s hosts.txt    is each host ready to run it
     qd doe run CONFIG.json -s hosts.txt -- 'iperf3 -c peer -P {streams}'
@@ -82,8 +83,8 @@ import subprocess
 import tempfile
 
 from .common import die, read_text, write_text
-from . import drives as drivesmod, filing, store as storemod, \
-    table as tablemod, tools
+from . import drives as drivesmod, filing, hosts as hostmod, \
+    store as storemod, table as tablemod, tools
 
 DESIGNS = "qd.designs"
 COLUMNS = ("design", "created", "command", "seed", "blocks_by", "config",
@@ -1104,6 +1105,303 @@ def init(kind, path=None, sets=()):
         fixed[name] = value
     write_text(path, json.dumps(cfg, indent=2) + "\n")
     return path, cfg
+
+
+# ---------------------------------------------------------------------------
+# Any command: `qd doe init NAME --from COMMAND --vary ...` (QD-080)
+# ---------------------------------------------------------------------------
+
+# --goal's words, and the goal doe suggest knows each by
+GOALS = (("screen", "screening"), ("optimum", "response_surface"))
+GOAL_WORDS = {"screen": "which settings matter",
+              "optimum": "the best settings"}
+# columns every point's rows carry already: qd's own, the design's and its
+# point's, and a drive's.  A factor by one of these names would be lost
+# among them (provost keeps the last of two keys alike).
+OWN_KEYS = frozenset(set(hostmod.RESERVED) | set([
+    "design", "point", "attempt", drivesmod.MODEL]))
+RANGE_RE = re.compile(r"^\s*([^,]*?)\s*\.\.\s*([^,]*?)\s*$")
+WHOLE_RE = re.compile(r"^[+-]?\d+$")
+NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")    # FACTOR_RE's {name}
+
+
+def _num(text):
+    """float(text), or None for anything that is not a finite number."""
+    try:
+        v = float(text)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and abs(v) != float("inf") else None
+
+
+def _pair(flag, item, what):
+    """--vary/--fix NAME=VALUE -> (name, value), refused unless both are
+    there."""
+    name, eq, value = item.partition("=")
+    name, value = name.strip(), value.strip()
+    if not eq or not name or not value:
+        die("%s takes NAME=%s: not %r" % (flag, what, item))
+    if not NAME_RE.match(name):
+        die("%s %s: a name is a letter or _, then letters, digits, _, . "
+            "or -, as {NAME} in the command" % (flag, name))
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        die("%s %s: a value is one line of text, put into the command as "
+            "it is" % (flag, name))
+    return name, value
+
+
+def vary_factor(item):
+    """A --vary NAME=LOW..HIGH or NAME=A,B,C as doe's factor: a range of
+    numbers is continuous (and whole-number, dtype int, when both ends
+    are), a list of choices categorical."""
+    name, value = _pair("--vary", item, "LOW..HIGH or NAME=A,B,C")
+    m = RANGE_RE.match(value)
+    if "," not in value and m:
+        lo, hi = m.group(1), m.group(2)
+        a, b = _num(lo), _num(hi)
+        if a is None or b is None:
+            die("--vary %s=%s: a range is two numbers, LOW..HIGH (%s is "
+                "not one); choices are A,B,C" % (
+                    name, value, lo if a is None else hi))
+        if a == b:
+            die("--vary %s=%s: one level, and a factor varies between two; "
+                "to hold it there, --fix %s=%s" % (name, value, name, lo))
+        if a > b:
+            die("--vary %s=%s: LOW..HIGH, the low end first (--vary "
+                "%s=%s..%s)" % (name, value, name, hi, lo))
+        whole = bool(WHOLE_RE.match(lo) and WHOLE_RE.match(hi))
+        f = {"name": name, "levels": [lo, hi], "type": "continuous"}
+        if whole:
+            f["dtype"] = "int"
+        f["description"] = (
+            "Varied from %s to %s (--vary %s=%s..%s)%s." % (
+                lo, hi, name, lo, hi,
+                ": both ends are whole numbers, so every level doe lays "
+                "out is one too (dtype int)" if whole else ""))
+        return f
+    if "," not in value:
+        die("--vary %s=%s: one level, and a factor varies over two or more: "
+            "LOW..HIGH for a number, A,B,C for choices; to hold it, --fix "
+            "%s=%s" % (name, value, name, value))
+    levels = [v.strip() for v in value.split(",")]
+    if any(not v for v in levels):
+        die("--vary %s=%s: an empty choice; choices are A,B,C" % (name, value))
+    seen = set()
+    for v in levels:
+        if v in seen:
+            die("--vary %s=%s: %s is there twice" % (name, value, v))
+        seen.add(v)
+    return {"name": name, "levels": levels, "type": "categorical",
+            "description": "One of %s (--vary %s=%s): choices, not a range "
+                           "of numbers, so doe treats it as categorical." % (
+                               ", ".join(levels), name, ",".join(levels))}
+
+
+def placeholders(template):
+    """The {name}s of a command, in the order it first names them, less
+    {drive}: each drive's own file (QD-073), never a factor."""
+    out = []
+    for n in FACTOR_RE.findall(template):
+        if n not in out and n != drivesmod.PLACEHOLDER:
+            out.append(n)
+    return out
+
+
+def from_factors(template, varies, fixes):
+    """The factors and fixed factors --vary and --fix give a command's
+    {name}s -> ([factor dicts], {name: value}).  Every {name} must be one
+    or the other, and every --vary and --fix a {name} of the command, or
+    nothing is written."""
+    if not template.strip():
+        die("--from wants the command a point runs, its settings as {name}: "
+            "--from 'iperf3 -c peer01 -J -P {streams}'")
+    named = placeholders(template)
+    factors, fixed, given = [], {}, {}
+    for item in varies or ():
+        f = vary_factor(item)
+        if f["name"] in given:
+            die("--vary %s: %s is given twice (%s)" % (
+                f["name"], f["name"], given[f["name"]]))
+        given[f["name"]] = "--vary"
+        factors.append(f)
+    for item in fixes or ():
+        name, value = _pair("--fix", item, "VALUE")
+        if name in given:
+            die("--fix %s: %s is given twice (%s)" % (
+                name, name, given[name]))
+        given[name] = "--fix"
+        fixed[name] = value
+    for name in list(given):
+        if name == drivesmod.PLACEHOLDER:
+            die("%s drive: {drive} is each host's drive (drives=FILE,... on "
+                "its host line), never a factor; call the factor something "
+                "else" % given[name])
+        if name in OWN_KEYS:
+            die("%s %s: every point's rows have a column %s already (qd's "
+                "own), so a factor by that name would be lost among them; "
+                "call it something else, in the command too" % (
+                    given[name], name, name))
+        if name not in named:
+            die("%s %s: the command has no {%s}%s" % (
+                given[name], name, name,
+                (" (it names %s)" % ", ".join("{%s}" % n for n in named))
+                if named else ": put {%s} where its value goes" % name))
+    left = [n for n in named if n not in given]
+    if left:
+        die("the command names %s, which no --vary or --fix gives: --vary "
+            "%s=LOW..HIGH (or A,B,C) to vary it, --fix %s=VALUE to hold it"
+            % (", ".join("{%s}" % n for n in left), left[0], left[0]))
+    if not factors:
+        die("nothing varies: --vary NAME=LOW..HIGH (or A,B,C) for at least "
+            "one {name} of the command")
+    order = dict((n, i) for i, n in enumerate(named))
+    factors.sort(key=lambda f: order[f["name"]])
+    return factors, dict(sorted(fixed.items()))
+
+
+def check_goal(factors, goal):
+    """Refuse factors the goal's designs cannot take, before doe is asked:
+    a screen's designs try two levels of everything, and a response
+    surface varies numbers."""
+    if goal == "screen":
+        many = [f for f in factors if len(f["levels"]) > 2]
+        if many:
+            f = many[0]
+            die("--vary %s=%s: a screen tries two levels of each setting "
+                "(doe's fractional factorial or Plackett-Burman), and %s has "
+                "%d: give two choices, or hold it with --fix %s=%s" % (
+                    f["name"], ",".join(f["levels"]), f["name"],
+                    len(f["levels"]), f["name"], f["levels"][0]))
+        return
+    cats = [f for f in factors if f["type"] == "categorical"]
+    if cats:
+        f = cats[0]
+        die("--goal optimum fits a surface over numbers, and %s is a choice "
+            "(%s): hold it with --fix %s=%s, or find which settings matter "
+            "first with --goal screen" % (f["name"], ",".join(f["levels"]),
+                                          f["name"], f["levels"][0]))
+    if len(factors) < MIN_FACTORS:
+        die("--goal optimum fits a surface, and %s is the only setting "
+            "varied: a central composite or Box-Behnken varies %d or more "
+            "(--vary another), or --goal screen tries %s's two ends" % (
+                factors[0]["name"], MIN_FACTORS, factors[0]["name"]))
+
+
+def suggestion(n, budget, goal, categorical=0):
+    """doe suggest for n factors, `categorical` of them choices, a budget
+    and a --goal word -> {operation, estimated, settings (what doe says to
+    put in the config's settings), why (doe's reasons), notes, text}."""
+    rc, text = run_doe(["suggest", "--factors", str(n), "--budget",
+                        str(budget), "--goal", dict(GOALS)[goal]] +
+                       (["--categorical", str(categorical)]
+                        if categorical else []))
+    m = re.search(r"operation\s*:\s*(\S+)", text)
+    if rc != 0 or not m:
+        die("doe suggest gave no design (exit %d):\n%s"
+            % (rc, text.strip()[-1500:]))
+    est = re.search(r"estimated runs\s*:\s*(\d+)", text)
+    settings = {}
+    for key in ("block_count", "replicate_center", "min_resolution"):
+        s = re.search(r"^\s*%s\s*:\s*(\d+)\s*$" % key, text, re.M)
+        if s:
+            settings[key] = int(s.group(1))
+    lines = [ln.strip() for ln in text.splitlines()]
+    return {"operation": m.group(1),
+            "estimated": int(est.group(1)) if est else None,
+            "settings": settings,
+            "why": [ln[2:] for ln in lines if ln.startswith("- ")],
+            "notes": [ln[5:].strip() for ln in lines
+                      if ln.startswith("Note:")],
+            "text": text}
+
+
+INDEX_RE = re.compile(r"(?:(?<=\.)|^)\d+(?=\.|$)")
+
+
+def fold_columns(names):
+    """The pilot's columns as they are offered (QD-080): (listed, folded,
+    groups).  A column one of several alike but for a number in its name
+    -- one per stream, interval or connection, as iperf3 -J gives
+    hundreds -- is folded, and its group named by what its kind share
+    (intervals.*); the rest, a run's totals, are listed.  fio's
+    jobs.0.read.iops is listed: there is no jobs.1 beside it."""
+    shapes = {}
+    for c in names:
+        shapes.setdefault(INDEX_RE.sub("*", c), []).append(c)
+    listed = [c for c in names if len(shapes[INDEX_RE.sub("*", c)]) == 1]
+    folded = [c for c in names if len(shapes[INDEX_RE.sub("*", c)]) > 1]
+    groups = []
+    for c in folded:
+        same = shapes[INDEX_RE.sub("*", c)]
+        head = os.path.commonprefix(same)
+        head = head[:head.rfind(".") + 1] if "." in head else ""
+        g = head + "*"
+        if g not in groups:
+            groups.append(g)
+    return listed, folded, groups
+
+
+def middle(f):
+    """A factor's middle level, where the pilot runs: halfway along a range
+    (a whole number when its ends are), the first of a list of choices."""
+    if f["type"] == "categorical":
+        return f["levels"][0]
+    lo, hi = f["levels"]
+    if f.get("dtype") == "int":
+        a, b = int(lo), int(hi)
+        return str(a + (b - a) // 2)
+    return "%.6g" % ((float(lo) + float(hi)) / 2.0)
+
+
+def from_config(name, template, factors, fixed, goal, budget, sug,
+                responses, timeout=None, pilot=None):
+    """The doe config `qd doe init NAME --from` writes: the factors and
+    fixed factors, doe suggest's design and why, the responses
+    [(column, optimize, value at the pilot or None, how it was chosen)],
+    and each choice explained, as
+    `qd doe init fio` explains its own.  pilot: {host, seconds, command},
+    the pilot run the responses were chosen from, or None."""
+    words = GOAL_WORDS[goal]
+    meta = {
+        "name": name,
+        "description": "%s of %s over %s (qd doe init --from, QD-080): %s, "
+                       "doe suggest's design for %s and a budget of %d runs."
+                       % ("Screen" if goal == "screen" else
+                          "Response surface",
+                          (template.split() or ["the command"])[0],
+                          " and ".join(f["name"] for f in factors),
+                          sug["operation"].replace("_", " "),
+                          "%s (--goal %s: %s)" % (
+                              "1 factor" if len(factors) == 1 else
+                              "%d factors" % len(factors), goal, words),
+                          budget),
+        "qd_command": template,
+        "qd_suggest": {"goal": goal, "doe_goal": dict(GOALS)[goal],
+                       "budget": budget, "operation": sug["operation"],
+                       "estimated_runs": sug["estimated"],
+                       "why": sug["why"] + sug["notes"]},
+    }
+    if timeout:
+        meta["qd_timeout"] = timeout
+    if pilot:
+        meta["qd_pilot"] = pilot
+    rs, seen = [], set()
+    for column, optimize, value, how in responses:
+        r = {"name": response_name(column), "column": column,
+             "optimize": optimize}
+        if r["name"] in seen:
+            die("%s and another column are both the response %s: name one "
+                "of them" % (column, r["name"]))
+        seen.add(r["name"])
+        r["description"] = "%s, %s: provost's column %s, %s." % (
+            "Maximized" if optimize == "maximize" else "Minimized", how,
+            column, ("%s at the pilot's middle levels" % value)
+            if value is not None else "not seen yet (--no-pilot)")
+        rs.append(r)
+    settings = {"operation": sug["operation"], "block_count": 1}
+    settings.update(sug["settings"])
+    return {"metadata": meta, "factors": factors, "fixed_factors": fixed,
+            "responses": rs, "settings": settings}
 
 
 # ---------------------------------------------------------------------------

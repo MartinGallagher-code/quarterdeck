@@ -745,7 +745,8 @@ in_allocation() {
 
 # design_of_experiments' doe, for the suites: full factorial,
 # Plackett-Burman, central composite and Box-Behnken designs, block_count
-# copies of them, its suggest for a response surface, and two-level main
+# copies of them (a fractional factorial laid out whole), its suggest for
+# a screen and for a response surface, and two-level main
 # effects for every response in the config -- the files, headings and
 # --csv tables the real one has (it needs Python 3.10 and numpy).  Each
 # value it was given is logged to $FAKE_BIN/doe-values, so a case can see
@@ -874,6 +875,39 @@ def stationary(q):
                 inside=all(abs(v) <= 1 + 1e-9 for v in xs))
 def natural(q, f, c):
     return "%.6g" % (q["codes"][f][0] + c * q["codes"][f][1])
+if a[0] == "suggest" and opt("--goal") in (None, "screening"):
+    # doe's screening rule (doe/suggest.py), in doe's words (QD-080)
+    k, budget = int(opt("--factors")), int(opt("--budget"))
+    why = ["Goal: screening \u2014 identify which of %d factor(s) matter." % k]
+    pb = max((k + 4) // 4 * 4, 8)
+    ff = 1
+    while ff < max(k + 1, 8):
+        ff *= 2
+    res = 0
+    if pb <= budget < ff:
+        op, n = "plackett_burman", pb
+        why.append("Budget (%d) fits a Plackett-Burman (%d runs) but not the "
+                   "smallest fractional factorial (%d runs). PB is a "
+                   "saturated 2-level design estimating main effects only."
+                   % (budget, pb, ff))
+    elif budget >= 2 * ff:
+        op, n, res = "fractional_factorial", 2 * ff, 4
+        why.append("Budget (%d) allows %d runs \u2014 request Resolution IV "
+                   "so main effects are clean of two-factor interactions "
+                   "(settings.min_resolution=4)." % (budget, n))
+    else:
+        op, n, res = "fractional_factorial", ff, 3
+        why.append("Budget (%d) supports %d runs \u2014 Resolution III will "
+                   "mix main effects with 2FIs; consider a follow-up "
+                   "fold-over if any effect looks active." % (budget, n))
+    print("\n=== Suggestion ===")
+    print("  operation        : %s" % op)
+    print("  estimated runs   : %d" % n)
+    if res:
+        print("  min_resolution   : %d" % res)
+    for w in why:
+        print("  - %s" % w)
+    sys.exit(0)
 if a[0] == "suggest":
     # doe's response_surface rule (doe/suggest.py), in doe's words
     k, budget = int(opt("--factors")), int(opt("--budget"))
