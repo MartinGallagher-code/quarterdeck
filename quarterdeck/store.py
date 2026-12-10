@@ -1176,6 +1176,16 @@ class Run(object):
             for r in t.rows:
                 d = dict(zip(t.columns, r))
                 rows.append(d)
+        if cols[:3] != ["test", "target", "value"]:
+            # a design point's tool (QD-084): the point's factors are
+            # columns of every row, after what the tool wrote, as a
+            # fan-out's are -- less one the tool wrote itself, and never
+            # in a results-format table, whose shape the viewer reads
+            for k, v in split_attrs(self.meta.get("factors")):
+                if k not in cols:
+                    cols.append(k)
+                    for d in rows:
+                        d[k] = v
         t = Table(cols, [[d.get(c, "") for c in cols] for d in rows],
                   info["name"], info.get("from") or self.store.root,
                   tests=extra.get("tests") or {},

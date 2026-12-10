@@ -1553,9 +1553,11 @@ def only_added(path, size, tables, log):
     return out
 
 
-def run_teed(argv):
+def run_teed(argv, tee=None):
     """Run argv with stdout shown live and kept; stderr and stdin stay the
-    terminal's, so progress lines and prompts work as they always do."""
+    terminal's, so progress lines and prompts work as they always do.
+    tee: where it is shown (stdout; a design's point shows it on stderr,
+    so its own stdout is qd's lines; False, nowhere)."""
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE)
     except OSError as exc:
@@ -1571,11 +1573,14 @@ def run_teed(argv):
             if not chunk:
                 break
             chunks.append(chunk)
+            if tee is False:
+                continue
+            to = tee or sys.stdout
             try:
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.flush()
+                to.buffer.write(chunk)
+                to.flush()
             except (AttributeError, ValueError):
-                sys.stdout.write(chunk.decode("utf-8", "replace"))
+                to.write(chunk.decode("utf-8", "replace"))
     except KeyboardInterrupt:
         p.wait()
     rc = p.wait()
@@ -1597,10 +1602,13 @@ def resolve_argv(cmd):
     return cmd
 
 
-def add_tables(b, rid, label, tables):
+def add_tables(b, rid, label, tables, context=()):
     """File each table qd read as a capture of its own: '#% run=RUN', a
     qd-table line with its name, notes and display metadata, then the
-    table as plain TSV.  Returns [(table name, dataset, rows, origin)]."""
+    table as plain TSV.  context: (key, value) pairs the prologue carries
+    besides run -- a design point's design, point and factors (QD-084) --
+    so they are columns of every row provost keeps.  Returns [(table
+    name, dataset, rows, origin)]."""
     added, taken = [], set()
     for origin, t in tables:
         if not t.columns or not t.rows:
@@ -1618,7 +1626,8 @@ def add_tables(b, rid, label, tables):
             info["notes"] = list(t.notes)
         if t.tests:
             info["tests"] = t.tests
-        b.add(ds, filing.prologue([("run", rid)], [storemod.table_line(info)])
+        b.add(ds, filing.prologue([("run", rid)] + list(context),
+                                  [storemod.table_line(info)])
               + filing.table_tsv(t))
         added.append((name, ds, len(t.rows), origin))
     return added
@@ -1647,8 +1656,41 @@ def cmd_do(args):
 
 
 def _do(args, cmd, st, prov, name, label, cmdline, work):
+    rc, entry, added, log, notes, took = do_once(
+        cmd, st, prov, name, label, cmdline, work,
+        imports=args.import_ or [], no_import=args.no_import)
+    lines = ["", "%s do -- %s exited %d after %ss" % (PROG, name or cmd[0],
+                                                     rc, took),
+             "  stored   %s in %s" % (entry.id, st.shown())] + log + [
+        "  note     %s" % n for n in notes]
+    tips = []
+    if added:
+        tips.append(("%s view latest" % PROG, "explore what it left"))
+        tips.append(("%s log latest" % PROG, "what was run and kept"))
+        if len(added) > 1:
+            tips.append(("%s stats latest:%s" % (PROG, added[0][0]),
+                         "one table of several"))
+    else:
+        tips.append(("%s do --import PATH -- ..." % PROG,
+                     "nothing was recognised as data; name the file"))
+    lines.extend(next_steps(tips))
+    sys.stderr.write(render.page(lines))
+    return rc
+
+
+def do_once(cmd, st, prov, name, label, cmdline, work, imports=(),
+            no_import=False, context=(), extra=None, tee=None, part=None):
+    """Run one toolchain command here and file what it left as a run of
+    its own: `qd do`, and each point of a design that runs a `qd do` tool
+    (QD-084).  name: the tool; label: what the run and its datasets are
+    called.  context: (key, value) pairs every filed row carries (the
+    design, the point, its factors); extra: fields of the qd.runs row
+    (group, part, factors); part: the point, which the run's id carries,
+    as a fan-out's does.  tee: where the tool's stdout is shown
+    (run_teed).  -> (rc, the run filed, [(table, dataset, rows, origin)],
+    log lines, provost's notes, seconds it took)"""
     plan = tools.plan(cmd, work)
-    if args.no_import:
+    if no_import:
         plan.imports, plan.after = [], []
     # what the tool's outputs were before it ran: one it did not write is
     # an earlier run's, and is not this one's to file (--import is the
@@ -1657,7 +1699,7 @@ def _do(args, cmd, st, prov, name, label, cmdline, work):
     # what an appended-to file held before: those rows are earlier runs'
     held = dict((path, os.path.getsize(path)) for path in plan.appends
                 if os.path.isfile(path))
-    for path in args.import_ or []:
+    for path in imports or []:
         before.pop(path, None)
         if path not in [p for p, _ in plan.imports]:
             plan.imports.append((path, None))
@@ -1667,7 +1709,7 @@ def _do(args, cmd, st, prov, name, label, cmdline, work):
         sys.stderr.write("%s do: %s\n" % (PROG, n))
     created = now_iso()
     t0 = time.time()
-    rc, stdout = run_teed(plan.argv)
+    rc, stdout = run_teed(plan.argv, tee)
     took = round(time.time() - t0, 2)
     log = []
     # the follow-ups read what the tool left (mx export reads reports/):
@@ -1717,45 +1759,31 @@ def _do(args, cmd, st, prov, name, label, cmdline, work):
             origin = "qd" if os.path.abspath(path).startswith(work + os.sep) \
                 else os.path.abspath(path)
             tables.append((origin, t))
-    rid = new_run_id(st, label)
+    rid = new_run_id(st, ("%s-%s" % (label, part)) if part else label)
     b = filing.Batch()
-    added = add_tables(b, rid, label, tables)
+    added = add_tables(b, rid, label, tables, context)
     fmt = tablemod.detect(stdout)
     if stdout.strip() and (fmt not in ("lines", "empty") or not added):
         # what it printed is provost's to read, as any captured output is
         ds = filing.dataset_name("%s.stdout" % label)
-        b.add(ds, filing.prologue([("run", rid)], [storemod.table_line(
-            {"name": "stdout", "from": "stdout", "index": len(added)})]) +
+        b.add(ds, filing.prologue([("run", rid)] + list(context), [
+            storemod.table_line({"name": "stdout", "from": "stdout",
+                                 "index": len(added)})]) +
             filing.body(stdout))
         added.append(("stdout", ds, None, "stdout"))
     ver = tools.tool_version(plan.argv[:len(plan.argv) - len(
         tools.tool_of(plan.argv)[1])]) if name in tools.TOOL_NAMES else ""
     b.add_own(storemod.RUNS, filing.own_tsv(storemod.RUN_COLUMNS, [run_row(
         rid, "do", label, cmdline, created, duration_s=took, rc=rc,
-        captures=len(b.inputs), tool=name, ran=shown, version=ver)]))
+        captures=len(b.inputs), tool=name, ran=shown, version=ver,
+        **(extra or {}))]))
     notes = file_batch(prov, b, "tables")
     entry = filed(st, rid, notes, b)
     rows = dict((t["name"], t.get("rows", 0)) for t in entry.tables)
     for tname, ds, _, origin in added:
         log.append("  + %-16s %6d rows  %s  <- %s" % (
             tname, rows.get(tname, 0), ds, origin))
-    lines = ["", "%s do -- %s exited %d after %ss" % (PROG, name or cmd[0],
-                                                     rc, took),
-             "  stored   %s in %s" % (entry.id, st.shown())] + log + [
-        "  note     %s" % n for n in notes]
-    tips = []
-    if added:
-        tips.append(("%s view latest" % PROG, "explore what it left"))
-        tips.append(("%s log latest" % PROG, "what was run and kept"))
-        if len(added) > 1:
-            tips.append(("%s stats latest:%s" % (PROG, added[0][0]),
-                         "one table of several"))
-    else:
-        tips.append(("%s do --import PATH -- ..." % PROG,
-                     "nothing was recognised as data; name the file"))
-    lines.extend(next_steps(tips))
-    sys.stderr.write(render.page(lines))
-    return rc
+    return rc, entry, added, log, notes, took
 
 
 # ---------------------------------------------------------------------------
@@ -5400,6 +5428,10 @@ def cmd_doe(args):
     if what == "new":
         from . import doenew
         return doenew.cmd_new(sys.modules[__name__], args, doemod)
+    if getattr(args, "do", False) and what not in ("run", "check"):
+        die("--do is how qd doe run and check measure a design's points: a "
+            "toolchain command run once a point, from here; give it to "
+            "those (or as the config's metadata.qd_do)")
     sets = []
     for item in getattr(args, "sets", None) or []:
         name, eq, value = item.partition("=")
@@ -5516,12 +5548,17 @@ def cmd_doe(args):
             lines.append("  Still to give before it runs: %s (%s)." % (
                 "; ".join("%s, %s" % (k, v.strip().strip("<>"))
                           for k, v in left), how))
+        tool = doemod.do_of(cfg)
         lines.extend(next_steps([(
+            ("%s doe run %s%s" % (PROG, args.target, " -s hosts.txt" if
+                                  doemod.DO_HOSTS in doemod.FACTOR_RE.findall(
+                                      tool) else "")) if tool else
             ("%s doe run %s -s hosts.txt" % (PROG, args.target))
             if doemod.command_of(cfg) else
             "%s doe run %s -s hosts.txt -- 'COMMAND %s'" % (
                 PROG, args.target, " ".join("{%s}" % n for n in names)),
-            "measure every point on the fleet")]))
+            "measure every point: its tool once a point, from here" if tool
+            else "measure every point on the fleet")]))
         sys.stdout.write(render.page(lines))
         return 0
     if what not in ("analyze", "next", "surface", "optimize"):
@@ -5544,10 +5581,11 @@ def cmd_doe(args):
         if names and not doemod.exists(st, args.target):
             return doe_study_status(args, st, studymod, names)
         row, rows, done = doemod.status_rows(st, args.target)
+        _, scfg, _ = doemod.load(st, args.target)
         lines = ["%s doe -- %s: %d of %s measured" % (
             PROG, args.target, done, plural(len(rows), "point")),
-            "  command  %s" % row.get("command", "")]
-        _, scfg, _ = doemod.load(st, args.target)
+            ("  qd do    %s  (once a point, from here)" if doemod.do_of(scfg)
+             else "  command  %s") % row.get("command", "")]
         lines.extend(settings_status(st, doemod, args.target, scfg))
         meta = scfg.get("metadata") or {}
         if isinstance(meta, dict) and meta.get("qd_drives"):
@@ -6517,11 +6555,15 @@ def doe_next(args, st, doemod):
     lines.extend(next_steps([
         ("%s doe plan %s" % (PROG, path), "the points doe lays out"),
         ("%s doe check %s --like %s" % (PROG, path, screen),
+         "its tool and every point's arguments, checked" if
+         doemod.do_of(new) else
          "is the host ready for them: fio parses every point"),
         ("%s doe run %s --like %s" % (PROG, path, screen),
          ("measure them on the drives of %s %s that %s ran on" % (
              sel.per, sel.group, screen)) if sel is not None and
          sel.group is not None else
+         ("measure them with %s's tool, as it ran it" % screen)
+         if doemod.do_of(new) else
          "measure them on the host and target %s ran on" % screen)]))
     sys.stdout.write(render.page(lines))
     return 0
@@ -6756,6 +6798,9 @@ def doe_optimize(args, st, doemod):
                     s for s, _ in held]), PROG, start, PROG, start))
     (sel, members), = doe_sels(args, st, doemod, start, cfg,
                                one="optimize")
+    if doemod.do_of(cfg):
+        return optimize_do(args, st, doemod, optmod, start, row, cfg,
+                           matrix, cols, sel)
     hs = like_hosts(args, st, doemod, start)
     template = row.get("command") or doemod.command_of(cfg)
     per_drive = drivesmod.uses(template) and drivesmod.named(hs)
@@ -6838,6 +6883,88 @@ def doe_optimize(args, st, doemod):
     rep = opt.report()
     rep["drives"] = [drivesmod.target_label(t.name, drivesmod.drive_of(t))
                      for t in targets]
+    if args.json:
+        import json
+        sys.stdout.write(json.dumps(rep, indent=1, sort_keys=True) + "\n")
+    else:
+        sys.stdout.write(render.page(optimize_lines(args, rep)))
+    return 0 if rep["stop"]["reason"] == "converged" else 1
+
+
+def optimize_do(args, st, doemod, optmod, start, row, cfg, matrix, cols,
+                sel):
+    """qd doe optimize from a design whose points run a `qd do` tool
+    (QD-084): every round's points run the tool once each, here, on the
+    hosts the start design gave it ({hosts}) and holding what it held."""
+    template = row.get("command") or doemod.do_of(cfg)
+    fixed = doemod.fixed_of(cfg)
+    got = (cfg.get("metadata") or {}).get("qd_do_hosts") or []
+    hs = do_hosts(got)
+    check_limit(args, hs)
+    prov = filing.Provost(st)
+    prov.require("keep the measurements")
+    pts = doemod.points(matrix)
+    work = tempfile.mkdtemp(prefix="qd-doe-do-")
+    try:
+        hosts_file = os.path.join(work, "hosts.txt")
+        fx = list(fixed) + ([(doemod.DO_HOSTS, hosts_file)] if got else [])
+        # the guard before anything runs, as qd doe run's
+        first = doemod.do_argv(template, pts[0][2] if pts else [], fx)
+        cmdline = " ".join(shlex.quote(a) for a in first)
+        policymod.check_do(policy_of(args), cmdline)
+        check_danger(cmdline, args.yes, "doe optimize")
+        run = resolve_argv(first)
+        tool = tools.tool_of(run)[0]
+        if not do_runnable(run):
+            hint = tools.install_hint(tool)
+            die("%s: cannot run %s, its tool: not installed here%s" % (
+                start, first[0], ("\n  " + hint) if hint else ""), 127)
+        if got:
+            plain = tool not in tools.READS_ATTRIBUTES
+            write_text(hosts_file, "".join(h.token(plain=plain) + "\n"
+                                           for h in hs))
+
+        def say(text):
+            (sys.stderr if args.json else sys.stdout).write(text + "\n")
+
+        def run_point(name, rid, levels):
+            argv = doemod.do_argv(template, levels, fx)
+            line = " ".join(shlex.quote(a) for a in argv)
+            policymod.check_do(policy_of(args), line)
+            check_danger(line, args.yes, "doe optimize")
+            factors = storemod.join_attrs(levels)
+            rc, entry, added, _, _, took = do_once(
+                resolve_argv(argv), st, prov, tool, name, line,
+                tempfile.mkdtemp(prefix="point-", dir=work),
+                context=[("design", name), ("point", str(rid))] +
+                list(levels),
+                extra={"group": name, "part": str(rid), "factors": factors},
+                tee=False, part=str(rid))
+            say("%s doe %s -- point %d (%s): exit %d after %ss, %s  (%s)" % (
+                PROG, name, rid, factors, rc, took,
+                plural(len(added), "table"), entry.id))
+            if rc in (130, -2):
+                die("interrupted (Ctrl-C) at %s point %d, which is kept as "
+                    "not measured: the same command again carries on from "
+                    "there (the runs made so far count against --budget)"
+                    % (name, rid), 130)
+
+        opt = optmod.Optimizer(st, prov, start, cols[0] if cols else None,
+                               args.agg, args.budget, args.confirm_runs,
+                               args.batch, args.strategy, args.min_gain,
+                               run_point, say, sel=sel)
+        opt.begin()
+        say("%s doe optimize -- %s: %s (%s, %s) from %s, a run of %s a "
+            "point from here%s; %d of a budget of %s spent" % (
+                PROG, opt.study, opt.rname, opt.column,
+                "maximise" if opt.direction != "minimize" else "minimise",
+                start, tool, (", on %s in {hosts}" % plural(len(hs), "host"))
+                if got else "", opt.spent(), plural(args.budget, "run")))
+        opt.loop()
+        rep = opt.report()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    rep["drives"] = []
     if args.json:
         import json
         sys.stdout.write(json.dumps(rep, indent=1, sort_keys=True) + "\n")
@@ -7005,6 +7132,10 @@ def doe_run(args, st, doemod):
     like = getattr(args, "like", None)
     if like:
         lrow, lcfg = like_design(args, st, doemod, like, cfg)
+    tool = do_template(args, doemod, cfg, cmd, lcfg if like else None)
+    if tool is not None:
+        return doe_do_run(args, st, doemod, cfg, tool, like,
+                          lcfg if like else None)
     template = " ".join(cmd) or doemod.command_of(cfg) or \
         (lrow.get("command", "") if like else "")
     if not template:
@@ -7023,6 +7154,10 @@ def doe_run(args, st, doemod):
     new = not doemod.exists(st, name)
     if not new:
         row, old, matrix = doemod.load(st, name)
+        if doemod.do_of(old):
+            die("the design %s runs a qd do tool once a point, from here (%s),"
+                " not a command on each host: --do, or --name a new design"
+                % (name, row.get("command")))
         if doemod.fixed_of(old) != doemod.fixed_of(cfg):
             die("the design %s was run with other fixed factors (%s): "
                 "--name a new design for these" % (name, " ".join(
@@ -7299,6 +7434,270 @@ def doe_run(args, st, doemod):
     if measured >= 2:
         out("  next: %s doe analyze %s%s" % (
             PROG, name, "" if doemod.specs(cfg) else " -c COLUMN"))
+    return worst
+
+
+# ---------------------------------------------------------------------------
+# A design whose points run a `qd do` tool (QD-084)
+# ---------------------------------------------------------------------------
+
+SHELL_PLAIN = re.compile(r"^[\w@%+=:,./{}-]+$")
+
+
+def do_template(args, doemod, cfg, cmd, lcfg=None):
+    """The `qd do` command line a design's points run (QD-084) -- --do's,
+    the config's metadata.qd_do, or the --like design's -- or None when
+    they run a command on each host."""
+    given = cmd[0].strip() if len(cmd) == 1 else " ".join(
+        a if SHELL_PLAIN.match(a) else shlex.quote(a) for a in cmd)
+    own = doemod.do_of(cfg)
+    if own and doemod.command_of(cfg):
+        die("%s names both metadata.qd_command, a command run on each host, "
+            "and metadata.qd_do, a tool run once a point from here: keep the "
+            "one its points run" % args.target)
+    if getattr(args, "do", False):
+        t = given or own or (doemod.do_of(lcfg) if lcfg else "")
+        if not t:
+            die("--do runs a toolchain command once a point, from here: give "
+                "it after -- (%s doe run %s --do -- mx run --matrix matrix.csv "
+                "--streams {streams}), or as the config's metadata.qd_do"
+                % (PROG, args.target))
+        return t
+    if own:
+        if given:
+            die("%s runs a qd do tool once a point (metadata.qd_do: %s), and "
+                "a command after -- would run on each host instead: --do -- "
+                "TOOL ... runs another tool; a command on each host is a "
+                "design of its own" % (args.target, own))
+        return own
+    if lcfg is not None and not given and not doemod.command_of(cfg) and \
+            doemod.do_of(lcfg):
+        return doemod.do_of(lcfg)       # --like a qd do design: its tool
+    return None
+
+
+def do_hosts(tokens):
+    """The hosts a `qd do` design gave its tool (its metadata.qd_do_hosts,
+    each as a host-list line writes it), as hosts again."""
+    return [hostmod.parse_host_token(t, a)
+            for t, a in hostmod.parse_lines("\n".join(tokens))]
+
+
+def do_runnable(argv):
+    """Whether argv[0] is a command this machine can start."""
+    exe = argv[0] if argv else ""
+    if os.sep in exe:
+        return os.path.isfile(exe) and os.access(exe, os.X_OK)
+    return bool(exe) and shutil.which(exe) is not None
+
+
+def doe_do_run(args, st, doemod, cfg, template, like, lcfg):
+    """qd doe run (and check) of a design whose points run a toolchain
+    command `qd do` drives (QD-084): mx, iperf-orchestrator, netmesh --
+    tools that measure across the whole fleet from this machine.  Each
+    point runs the tool once, here, with its {factor}s in the tool's
+    arguments ({hosts}: the hosts qd was given, as a file), and files what
+    it left as `qd do` files it, with the design, the point and its
+    factors on every row.  Everything is checked before the first point
+    runs: the tool is installed, every point's arguments, --read-only."""
+    path = args.target
+    for on, flag in ((args.blocks_by, "--blocks-by"),
+                     (getattr(args, "drives_together", False),
+                      "--drives-together")):
+        if on:
+            die("%s runs a qd do tool once a point, from here, not a command "
+                "on each host: it takes no %s" % (path, flag))
+    varied, held = doemod.settings_of(cfg)
+    if varied or held:
+        die("%s sets host settings (%s), and its points run a qd do tool "
+            "from here: a fleet-wide tool on hosts whose settings qd changes "
+            "is not supported yet -- vary the tool's own options" % (
+                path, ", ".join(s.name for s in varied + [
+                    s for s, _ in held])))
+    named = doemod.FACTOR_RE.findall(template)
+    if drivesmod.PLACEHOLDER in named:
+        die("{%s} is each drive's file on its host, and %s runs its tool "
+            "once, from here: name the file as a factor of its own"
+            % (drivesmod.PLACEHOLDER, path))
+    refuse_unset(doemod, cfg, path, template, args.action)
+    name = doemod.design_name(cfg, path, args.name)
+    fixed = doemod.fixed_of(cfg)
+    factor_names = set(f.get("name") for f in cfg.get("factors") or []
+                       if isinstance(f, dict))
+    hosts = doemod.DO_HOSTS
+    uses_hosts = hosts in named and hosts not in factor_names and \
+        hosts not in dict(fixed)
+    if not uses_hosts and (args.servers or args.server or args.layout or
+                           args.select or getattr(args, "rerun", None)):
+        die("%s gives its tool no hosts -- the tool reaches the ones in its "
+            "own arguments -- so it takes no -s, -S, --layout, --select or "
+            "--rerun: put {hosts} where the tool reads a host file "
+            "(iperf-orchestrator --servers {hosts}) and qd writes these "
+            "hosts there" % path)
+    prov = filing.Provost(st)
+    prov.require("keep the measurements")
+    new = not doemod.exists(st, name)
+    seed = old = None
+    if not new:
+        row, old, matrix = doemod.load(st, name)
+        if not doemod.do_of(old):
+            die("the design %s runs a command on each host (%s): --name a new "
+                "design for a qd do tool" % (name, row.get("command")))
+        if doemod.fixed_of(old) != fixed:
+            die("the design %s was run with other fixed factors (%s): "
+                "--name a new design for these" % (name, " ".join(
+                    "%s=%s" % kv for kv in doemod.fixed_of(old)) or "none"))
+        if row.get("command") != template:
+            die("the design %s ran another tool (%s): --name a new one for "
+                "this tool" % (name, row.get("command")))
+    else:
+        seed = doemod.seed_of(cfg, args.seed)
+        matrix = doemod.generate(cfg, seed)
+    pts = doemod.points(matrix)
+    left = [f for f in doemod.unused(template, pts[0][2] if pts else [])]
+    if left:
+        warn("the tool's arguments do not use %s: those factors will not "
+             "change anything" % ", ".join("{%s}" % f for f in left))
+    hs, tokens = [], []
+    if uses_hosts:
+        if like:
+            # a qd do design's hosts are the ones it gave its tool
+            got = (lcfg.get("metadata") or {}).get("qd_do_hosts") or []
+            if not got:
+                die("--like %s: it gave its tool no {hosts}, so it has no "
+                    "hosts to give: leave out --like and give -s" % like)
+            hs = do_hosts(got)
+        else:
+            hs = collect(args, local=False)
+        check_limit(args, hs)
+        tokens = [h.token() for h in hs]
+        if old is not None and \
+                (old.get("metadata") or {}).get("qd_do_hosts") != tokens:
+            die("the design %s ran its tool on other hosts (%s): a fleet-wide "
+                "measurement is of the hosts it ran on, so give the same, or "
+                "--name a new design" % (name, ", ".join(
+                    h.split()[0] for h in (old.get("metadata") or {}).get(
+                        "qd_do_hosts") or []) or "none"))
+    done = doemod.point_runs(st, name)
+    todo = [(rid, blk, levels) for rid, blk, levels in pts
+            if args.redo or not doemod.answered(done.get(rid, []))]
+    work = tempfile.mkdtemp(prefix="qd-doe-do-")
+    try:
+        hosts_file = os.path.join(work, "hosts.txt")
+        fx = list(fixed)
+        if uses_hosts:
+            fx.append((hosts, hosts_file))
+        # every point's arguments, the tool and the policy checked before
+        # the first point runs: one refused half way through would leave
+        # the design half measured
+        pol = policy_of(args)
+        argvs, tool = {}, ""
+        for rid, _, levels in todo or pts[:1]:
+            argv = doemod.do_argv(template, levels, fx)
+            cmdline = " ".join(shlex.quote(a) for a in argv)
+            if args.action == "run":
+                policymod.check_do(pol, cmdline)
+            check_danger(cmdline, args.yes, "doe %s" % args.action)
+            run = resolve_argv(argv)
+            tool = tools.tool_of(run)[0]
+            if not do_runnable(run):
+                hint = tools.install_hint(tool)
+                die("%s: cannot run %s, the design's tool: %s%s" % (
+                    path, argv[0], (
+                        "it is not installed here (not on PATH, not a "
+                        "module, and no QD_%s)" % tool.upper().replace(
+                            "-", "_")) if tool in tools.TOOL_NAMES else
+                    "no such command here",
+                    ("\n  " + hint) if hint else
+                    "\n  the tools qd do knows: %s" % ", ".join(
+                        t for t in tools.TOOL_NAMES if t not in (
+                            "provost", "doe"))), 127)
+            argvs[rid] = (run, cmdline)
+        plain = tool not in tools.READS_ATTRIBUTES
+        if uses_hosts:
+            write_text(hosts_file, "".join(h.token(plain=plain) + "\n"
+                                           for h in hs))
+        where = (" on %s, in {hosts}" % plural(len(hs), "host")) \
+            if uses_hosts else ""
+        if args.action == "check":
+            found = argvs[(todo or pts[:1])[0][0]][0]
+            exe = found[:len(found) - len(tools.tool_of(found)[1])]
+            ver = tools.tool_version(exe) if tool in tools.TOOL_NAMES else ""
+            out("%s doe check %s -- %s of %s to run, each one run of %s "
+                "(%s%s) from here%s; no host is asked: the tool reaches the "
+                "fleet itself" % (
+                    PROG, name, len(todo), plural(len(pts), "point"), tool,
+                    " ".join([shutil.which(exe[0]) or exe[0]] + exe[1:]),
+                    (", " + ver) if ver else "", where))
+            for rid, _, levels in todo:
+                out("  point %d (%s): %s" % (
+                    rid, storemod.join_attrs(levels), argvs[rid][1]))
+            return 0
+        if new and not args.dry_run:
+            # filed only now, every check passed (as doe_run files it)
+            meta = cfg.setdefault("metadata", {})
+            if isinstance(meta, dict):
+                meta["qd_do"] = template
+                meta.pop("qd_command", None)
+                if uses_hosts:
+                    meta["qd_do_hosts"] = tokens
+            doemod.file_design(st, prov, name, template, seed, None, cfg,
+                               matrix)
+            st.reset()
+        worst, ran = 0, 0
+        for rid, _, levels in todo:
+            run, cmdline = argvs[rid]
+            factors = storemod.join_attrs(levels)
+            head = "%s doe %s -- point %d/%d (%s)" % (PROG, name, rid,
+                                                       len(pts), factors)
+            if args.dry_run:
+                out("%s: would run %s%s" % (head, cmdline, where))
+                continue
+            point = tempfile.mkdtemp(prefix="point-", dir=work)
+            rc, entry, added, log, notes, took = do_once(
+                run, st, prov, tool, name, cmdline, point,
+                context=[("design", name), ("point", str(rid))] +
+                list(levels),
+                extra={"group": name, "part": str(rid), "factors": factors},
+                tee=False if args.quiet else sys.stderr, part=str(rid))
+            ran += 1
+            if not args.quiet:
+                for ln in log + ["  note     %s" % n for n in notes]:
+                    sys.stderr.write(ln + "\n")
+            ok = rc == 0 and bool(added)
+            worst = max(worst, 0 if ok else 1)
+            out("%s: %s after %ss, %s  (%s)" % (
+                head, "exit %d" % rc, took, plural(len(added), "table"),
+                entry.id))
+            if rc in (130, -2):
+                die("interrupted (Ctrl-C) at point %d of %s, which is kept "
+                    "as not measured: the same command again carries on "
+                    "from there" % (rid, name), 130)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if args.dry_run:
+        out("%s doe %s -- dry run: %s; nothing ran, and nothing was filed" % (
+            PROG, name, ("%d of %s would be measured, a run of %s each%s" % (
+                len(todo), plural(len(pts), "point"), tool, where))
+            if todo else ("nothing left to run, %d of %s measured (--redo "
+                          "runs them again)" % (len(pts) - len(todo),
+                                                 plural(len(pts), "point")))))
+        return 0
+    st.reset()
+    measured = sum(1 for rs in doemod.point_runs(st, name).values()
+                   if doemod.answered(rs))
+    out("%s doe %s -- %d of %s measured%s" % (
+        PROG, name, measured, plural(len(pts), "point"),
+        "" if ran else " (nothing left to run: --redo runs them again)"))
+    if measured >= 2:
+        out("  next: %s doe analyze %s%s" % (
+            PROG, name, "" if doemod.specs(cfg) else " -c COLUMN"))
+        if not doemod.specs(cfg):
+            cols = doemod.response_columns(st, name)
+            if cols:
+                out("  the columns its tool left: %s" % ", ".join(cols[:8]) +
+                    (" and %d more" % (len(cols) - 8) if len(cols) > 8
+                     else ""))
     return worst
 
 
@@ -9495,6 +9894,12 @@ def build_parser():
     sp.add_argument("-o", "--output", metavar="FILE",
                     help="init --from, next: the config written "
                     "(default NAME.json)")
+    sp.add_argument("--do", action="store_true",
+                    help="run, check: the command after -- is a toolchain "
+                    "command qd do drives (mx, iperf-orchestrator, netmesh), "
+                    "run once a point from here, not on each host; {hosts} "
+                    "in it is -s's hosts, as a file (or the config's "
+                    "metadata.qd_do)")
     sp.add_argument("--like", metavar="DESIGN",
                     help="run, check: on the hosts (and drives) DESIGN ran "
                     "on, holding what it held")

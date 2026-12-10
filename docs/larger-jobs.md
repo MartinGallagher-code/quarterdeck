@@ -247,6 +247,7 @@ qd doe surface fio-screen-read-iops-ccd      # doe's response surface: where the
 qd doe optimize fio-screen -c read_iops --budget 60   # rounds until the optimum: the settings to use
 qd doe init fio-drives                      # the screen on every drive of every host (drives=)
 qd doe analyze fio-drives-screen --per drive # each drive's own effects (default: per drive model)
+qd doe run mx-tune.json                     # a fleet-wide tool: each point one mx run, from here
 qd doe init net --from 'iperf3 -c peer -J' --vary sysctl:net.core.rmem_max=212992..16777216   # a host setting
 qd doe restore net                          # put back the host settings a stopped run could not
 qd doe init --list                          # the ready-made experiments, and doe's systems templates
@@ -258,7 +259,10 @@ The last three start from an experiment already written
 ([Ready-made experiments](#ready-made-experiments-qd-doe-init---list)).
 The two before them vary a host's own settings and put them back
 ([Experimenting on a host's settings](#experimenting-on-a-hosts-settings)).
-The six before them are the steps of a fio tuning study, which
+The one before those measures each point with a tool that reaches the
+whole fleet itself, such as mx
+([A fleet-wide tool](#a-fleet-wide-tool-qd-doe-run---do)).
+The six before it are the steps of a fio tuning study, which
 [A fio tuning study, start to finish](fio-study.md) takes in order on
 one drive, with what to read in each answer.
 
@@ -481,6 +485,107 @@ around the settings that matter, as after the fio screen below. A
 surface needs two numbers varied, so after a screen of one number `qd
 doe next` says so and writes nothing; `qd doe analyze` gives that
 number's best level.
+
+### A fleet-wide tool: `qd doe run --do`
+
+Some measurements are not a command on each host but one run of a tool
+that reaches the whole fleet itself: mx loads every pair of hosts in its
+matrix at once, iperf-orchestrator runs the full mesh, netmesh probes
+every path. A design can name such a tool as its measurement. Each point
+then runs the tool once, from this machine, exactly as `qd do` runs it
+([Driving the toolchain](running.md#driving-the-toolchain-qd-do)), with
+every `{factor}` replaced by the point's level. qd files what the tool
+left as `qd do` files it, with `design`, `point` and the factors on every
+row, so every step after the run works as it does on a per-host design.
+
+mx, tuning its own options. Build the matrix once (who sends to whom, at
+what rate and size), then vary how `mx run` drives it:
+
+```bash
+mx gen --servers servers.txt --pps 20000 --tx-size 1024   # matrix.csv, once
+```
+
+```json
+{"metadata": {"name": "mx-tune",
+              "qd_do": "mx run --matrix matrix.csv --for 60 --streams {streams} --workers {workers} --sndbuf {sndbuf}"},
+ "factors": [{"name": "streams", "levels": ["1", "8"], "type": "continuous"},
+             {"name": "workers", "levels": ["2", "8"], "type": "continuous"},
+             {"name": "sndbuf", "levels": ["212992", "4194304"], "type": "continuous"}],
+ "responses": [{"name": "rep_pps", "column": "mx_rep_pps", "optimize": "maximize"},
+               {"name": "loss", "column": "mx_loss", "optimize": "minimize"}],
+ "settings": {"operation": "full_factorial", "block_count": 1}}
+```
+
+```bash
+qd doe check mx-tune.json             # mx found, its version, every point's arguments; no host is asked
+qd doe run mx-tune.json --dry-run     # each point's mx run, as it would go; nothing runs
+qd doe run mx-tune.json               # 8 points: 8 runs of mx, one after another
+qd doe status mx-tune                 # which points are measured
+qd doe analyze mx-tune                # both responses; --per host for each host's own effects
+qd doe next mx-tune -c rep_pps        # the follow-up, measured by the same tool
+qd doe run mx-tune-rep-pps-ccd.json --like mx-tune
+qd doe optimize mx-tune -c rep_pps --budget 30
+qd compare --study mx-tune
+```
+
+Each point is one `qd do -- mx run ...`: it takes as long as `--for`
+holds the load, plus mx's start and collect, and the points run one after
+another. qd reads back `reports/` and `mx export`'s numbers, as `qd do`
+does, and files them as a run of the point in the design's group. The
+tool's own output goes to stderr (`--quiet` hides it), and stdout gets
+one line a point: its factors, the tool's exit status, how long it took
+and how many tables it left.
+
+**How a response is read.** From the first of the point's tables that
+has the column: an exact name first, then a prefix. The results format
+that `mx export` writes (`test target value`) is widened to a column per
+test, so `mx_rep_pps` and `mx_loss` are columns, one row a host. A
+point's value is the median over the hosts (by the table's `host` or
+`target` column), or `--agg`, and `analyze --per host` gives each host's
+own effects. A row whose own `status` says it failed (`FAILED`, `error`,
+`timeout`, `unreachable`, ...) is left out, as a host that failed is on a
+per-host design. A point whose run exited non-zero, or left nothing to
+file, is run again by the next `qd doe run`. Take mx's responses from
+`mx export`'s columns (`mx_*`) rather than the raw reports: mx averages
+them over its own window, so a report left over from an earlier point,
+by a host that did not report this time, falls outside it.
+
+**A tool that reads a host file: `{hosts}`.** mx takes its hosts from
+`matrix.csv`, so `mx-tune` names none and takes no `-s`. A tool that
+reads a host list takes it as `{hosts}`, and `-s hosts.txt` (or `-S`,
+`--layout`, `--select`) is written to a file for it, one host a line:
+
+```json
+"qd_do": "iperf-orchestrator --servers {hosts} --streams {streams} --window {window} run"
+```
+
+```bash
+qd doe run iperf-tune.json -s hosts.txt
+```
+
+Those hosts are the design's (`metadata.qd_do_hosts`): a later run of
+it, `--like` and `qd doe optimize` use the same ones, and a run of it
+with others is refused. A design with no `{hosts}` refuses `-s` and the
+rest, since its tool would never see them.
+
+**Without a config's `qd_do`: `--do`.** `qd doe run CONFIG --do -- mx run
+--matrix matrix.csv --streams {streams}` names the tool on the command
+line; `qd doe check` takes `--do` too. A config that holds `qd_do` needs
+nothing after `--`, and a command after `--` without `--do` is refused
+for it: that would run on each host, which is a design of its own. A
+`qd do` design is never continued with a command on each host, nor the
+other way round: `--name` a new one.
+
+**Checked before any point runs.** The tool must be one this machine can
+start: one `qd do` knows that is not installed is refused with how to get
+it (`pip install matrix-orchestrator`), and a name that is not a command
+here is refused with the tools `qd do` knows. Both exit 127, and no point
+has run. `--read-only` refuses the run, as it refuses `qd do`, and a
+tool line that looks destructive needs `--yes`, as any `qd doe run`
+does. Host
+settings (`sysctl:` factors), `{drive}`, `--blocks-by` and
+`--drives-together` are per-host ideas and are refused: vary the tool's
+own options.
 
 ### Experimenting on a host's settings
 

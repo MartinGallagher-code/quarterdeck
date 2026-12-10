@@ -5,6 +5,42 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.58.0 — 2026-12-10
+
+A design whose points are measured by a fleet-wide `qd do` tool (mx,
+iperf-orchestrator, netmesh, ...), run once a point from this machine
+(QD-084). Minor: a new kind of design and a new option.
+
+### Added
+- **`metadata.qd_do`**, or **`qd doe run CONFIG --do -- TOOL ARGS`**:
+  each point runs the tool once, from here, with every `{factor}`
+  replaced by the point's level, and files what it left as `qd do` does,
+  with `design`, `point` and the factors on every row, each point a run
+  of its own in the design's group. `{hosts}` is where a
+  tool that reads a host file (`iperf-orchestrator --servers {hosts}`)
+  gets `-s`'s hosts, written to a file for it; those hosts are the
+  design's (`metadata.qd_do_hosts`), and `--like` and `qd doe optimize`
+  use them.
+- **Every later step works on such a design** as on a per-host one:
+  `qd doe status` (each point `ok`, `exit N` or `nothing filed`),
+  `analyze` (a response is the first of the point's tables with the
+  column; the results format `mx export` writes is widened to a column
+  per test; the median over the table's hosts, and `--per host` for each
+  host's own effects; a row whose own `status` says it failed is left
+  out), `next` (the follow-up keeps the tool), `surface`, `optimize` and
+  `qd compare --study`.
+- **`qd doe check CONFIG`** says which tool runs each point (its path and
+  version) and every point's arguments, and asks no host; `--dry-run`
+  shows each point's command and runs nothing.
+- **Refused before any point runs:** a tool that is not installed, with
+  how to get it, or a command this machine cannot start, with the tools
+  `qd do` knows (exit 127); `--read-only`, as on `qd do`; `-s` and the
+  other host flags when the tool line has no `{hosts}`; host settings,
+  `{drive}`, `--blocks-by` and `--drives-together`, which are per-host;
+  and continuing a per-host design with a tool, or the other way round.
+- docs/larger-jobs.md: "A fleet-wide tool: `qd doe run --do`", a worked
+  example tuning `mx run`'s streams, workers and send buffer.
+
 ## 0.57.0 — 2026-12-10
 
 A designed experiment by answering questions: `qd doe new` (QD-083).

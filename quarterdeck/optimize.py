@@ -467,6 +467,9 @@ class Optimizer(object):
             "qd_round": rd})
         if self.gkey is not None:
             meta["qd_group"] = self.gkey
+        if meta.get("qd_do"):
+            # a `qd do` tool once a point (QD-084), as the start design ran
+            meta["qd_do"] = meta.pop("qd_command")
         cfg["metadata"] = meta
         cfg["settings"] = dict(cfg.get("settings") or {}, operation=operation,
                                block_count=1)
@@ -924,6 +927,11 @@ class Optimizer(object):
             m = _mean(vals)
             sd = (sum((x - m) ** 2 for x in vals) / (len(vals) - 1)) ** 0.5
         held = [(k, v) for k, v in self.fixed]
+        if doemod.DO_HOSTS not in dict(held) and \
+                doemod.DO_HOSTS not in self.factors:
+            # a `qd do` tool's {hosts} (QD-084): the file qd writes, said
+            # as such
+            held.append((doemod.DO_HOSTS, "{%s}" % doemod.DO_HOSTS))
         return {"settings": sets, "source": source, "designs": where,
                 "predicted": pred, "interval": half,
                 "measured": {"mean": _mean(vals), "min": min(vals),

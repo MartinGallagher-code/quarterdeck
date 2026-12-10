@@ -90,6 +90,19 @@ of drives (a drives.Selection: --per, --group, --block), and doe_results
 writes each host's or drive's value as an observation of its own when
 they are blocks.
 
+A design's measurement can be a toolchain command `qd do` drives instead
+(QD-084): `metadata.qd_do` in the config, or `qd doe run CONFIG --do --
+TOOL ARGS`.  mx, iperf-orchestrator and netmesh measure across the whole
+fleet from this machine, so each point runs the tool once, here, with
+its {factor}s in the tool's arguments, and files what it left as `qd do`
+files it -- every table a capture, the design, the point and its factors
+on every row.  Such a point is measured when the tool exited 0 and left
+something to file; its response is read from the first of its tables
+that has the column (a results-format table, test/target/value, read as
+a column a test), its hosts from the table's host column (host, target,
+...), and a row whose own status says it failed is left out.  No host
+list is given: the tool reaches its own, named in its arguments.
+
 With --report doe's plots and HTML report are kept (in qd's cache unless a
 directory is named), where qd web links them.  qd web's charts of a design
 -- main effects, interactions, a Pareto of effect sizes -- are effects()'s
@@ -213,6 +226,38 @@ def command_of(cfg):
     meta = cfg.get("metadata") or {}
     cmd = meta.get("qd_command") if isinstance(meta, dict) else None
     return cmd.strip() if isinstance(cmd, str) else ""
+
+
+# {hosts} in a `qd do` design's tool, where it is no factor of its own: the
+# hosts qd was given (-s, -S, --layout, --select), written to a file the
+# tool reads, as `qd probe` gives a tool its hosts (QD-084)
+DO_HOSTS = "hosts"
+
+
+def do_of(cfg):
+    """The `qd do` command line the config names for its points
+    (metadata.qd_do, QD-084), or "": a tool run once a point, here."""
+    meta = cfg.get("metadata") or {}
+    cmd = meta.get("qd_do") if isinstance(meta, dict) else None
+    return cmd.strip() if isinstance(cmd, str) else ""
+
+
+def is_do(e):
+    """Whether a point's run is a `qd do` of the design's tool (QD-084),
+    not a fan-out over hosts."""
+    return e.meta.get("kind") == "do"
+
+
+def do_argv(template, levels, fixed=()):
+    """A `qd do` design's point as the argv the tool runs: the template
+    split as a shell would, then each word's {factor}s replaced -- so a
+    level with a space in it is still one argument."""
+    try:
+        words = shlex.split(template)
+    except ValueError as exc:
+        die("the design's tool does not read as a command line (%s): %s"
+            % (exc, template))
+    return [substitute(w, levels, fixed) for w in words]
 
 
 def timeout_of(cfg):
@@ -347,15 +392,58 @@ def answered(runs, sel=None):
     runs it again.  With sel (drives.Selection) naming a group, a target
     of that group must have answered."""
     if sel is None or sel.group is None:
-        return any(((e.meta.get("hosts") or {}).get("ok") or 0) > 0
+        return any(do_answered(e) if is_do(e) else
+                   ((e.meta.get("hosts") or {}).get("ok") or 0) > 0
                    for e in runs)
-    return any(s == "ok" and sel.wants(h, d, m)
+    return any(s == "ok" and sel.wants(h, d, m) and
+               (do_answered(e) or not is_do(e))
                for e in runs for h, d, m, s in run_targets(e))
+
+
+def do_answered(e):
+    """A `qd do` point measured: the tool exited 0 and something it left
+    was filed (QD-084)."""
+    return e.meta.get("rc") == 0 and (e.meta.get("captures") or 0) > 0
+
+
+# what a tool's own status column says of a row it did not measure: a
+# `qd do` point's rows (QD-084) are the tool's, whose words vary (OK,
+# PASS, FAILED, timeout), so a row is left out only when it says it failed
+FAILED_WORDS = ("failed", "fail", "error", "timeout", "timed-out",
+                "unreachable", "push-failed", "not-run", "down")
+
+
+def do_row_ok(si, r):
+    return si is None or r[si].strip().lower() not in FAILED_WORDS
+
+
+def host_index(t):
+    """Which of a `qd do` table's columns names the host a row is of: the
+    first of host, target, ... (tools.TARGET_COLS) it has, or None."""
+    for c in tools.TARGET_COLS:
+        i = t.find(c, prefix=False)
+        if i is not None:
+            return i
+    return None
 
 
 def run_targets(e):
     """[(host, drive, model, status)]: a run's qd.hosts rows, every try at
-    every target (a host, or one drive of it)."""
+    every target (a host, or one drive of it).  A `qd do` point's
+    (QD-084) are its tables' rows, by their host column, ok unless the
+    row's own status says it failed."""
+    if is_do(e):
+        out = []
+        for t in point_tables(e):
+            hi = host_index(t)
+            if hi is None:
+                continue
+            si = t.find("status", prefix=False)
+            for r in t.rows:
+                if r[hi].strip():
+                    out.append((r[hi], "", "", "ok" if do_row_ok(si, r)
+                                else r[si].strip().lower()))
+        return out
     out = []
     for h in e.store.host_rows(e.id):
         a = dict(storemod.split_attrs(h.get("attrs")))
@@ -431,6 +519,15 @@ def status_rows(st, name):
         done += 1 if answered(rs) else 0
         last = rs[-1] if rs else None
         h = (last.meta.get("hosts") or {}) if last else {}
+        if last is not None and is_do(last):
+            # a `qd do` point (QD-084): how its tool exited, or that it
+            # left nothing to file
+            rows.append([str(rid), str(blk),
+                         " ".join("%s=%s" % kv for kv in lv), str(len(rs)),
+                         last.id, "ok" if do_answered(last) else
+                         "exit %s" % last.meta.get("rc", "?")
+                         if last.meta.get("rc") != 0 else "nothing filed"])
+            continue
         if drives and rs:
             # a point is a run per drive slot (or one with every drive):
             # the drives that answered of all it ran on
@@ -443,12 +540,76 @@ def status_rows(st, name):
     return row, rows, done
 
 
+def point_tables(e):
+    """What a point's run measured, as tables: a fan-out's data table, or
+    every table a `qd do` point's tool left (QD-084), in the order qd read
+    them, a results-format table (test, target, value) read as a column a
+    test.  Read once a run."""
+    if not is_do(e):
+        return [e.load("data")]
+    got = getattr(e, "_point_tables", None)
+    if got is None:
+        got = [widen_results(e.load_info(info)) for info in e.tables]
+        e._point_tables = got
+    return got
+
+
+def widen_results(t):
+    """A results-format table (test, target, value, ...) as a table with
+    a row a target (and whatever else its rows carry: peer, run) and a
+    column a test, so a response is read from it by the test's name
+    (mx_pps) as from any column; any other table as it is."""
+    if not t.is_results():
+        return t
+    rest = [i for i in range(3, len(t.columns))]
+    keys, tests, by = [], [], {}
+    for r in t.rows:
+        k = tuple([r[1]] + [r[i] for i in rest])
+        if k not in by:
+            keys.append(k)
+            by[k] = {}
+        if r[0] not in tests:
+            tests.append(r[0])
+        by[k][r[0]] = r[2]
+    cols = ["target"] + [t.columns[i] for i in rest] + tests
+    rows = [list(k) + [by[k].get(x, "") for x in tests] for k in keys]
+    w = tablemod.Table(cols, rows, t.name, t.source, notes=list(t.notes))
+    w.entry = getattr(t, "entry", None)
+    return w
+
+
+def do_table(e, column):
+    """The table of a `qd do` point's run its response COLUMN is read
+    from: the first, in the order qd read them, with a column of that
+    name, else the first with a column it is a unique prefix of; None."""
+    tabs = point_tables(e)
+    for prefix in (False, True):
+        for t in tabs:
+            if t.find(column, prefix) is not None:
+                return t
+    return None
+
+
 def point_cells(runs, column, sel=None):
     """[(host, drive, model, value)]: every row of a point's runs that
     answered ok with a COLUMN, of the group sel names (every row when sel
     is None or names none)."""
     out = []
     for e in runs:
+        if is_do(e):
+            t = do_table(e, column)
+            if t is None:
+                continue
+            ci, hi = t.find(column), host_index(t)
+            si = t.find("status", prefix=False)
+            for r in t.rows:
+                v = tablemod.to_base(r[ci])[0]
+                if v is None or not do_row_ok(si, r):
+                    continue
+                h = r[hi] if hi is not None else ""
+                if sel is None or sel.wants(h, "", ""):
+                    out.append((h, "", "", v))
+            continue
         t = e.load("data")
         if not t.has(column):
             continue
@@ -905,7 +1066,7 @@ def follow_up(screen, row, cfg, rname, column, optimize, varied, held,
     the drive group (QD-073) it is for, which its name carries."""
     meta = dict((k, v) for k, v in (cfg.get("metadata") or {}).items()
                 if k not in ("name", "description", "qd_note", "qd_like",
-                             "qd_group"))
+                             "qd_group", "qd_do_hosts"))
     name = filing.dataset_name("%s-%s-%s%s" % (
         screen, rname.replace("_", "-"),
         (safe_part(group).lower().replace("_", "-") + "-") if group else "",
@@ -937,6 +1098,10 @@ def follow_up(screen, row, cfg, rname, column, optimize, varied, held,
         "qd_follows": {"design": screen, "response": rname,
                        "column": column, "optimize": optimize},
     })
+    if do_of(cfg):
+        # the screen ran a `qd do` tool once a point (QD-084): so does
+        # its follow-up, and never a command on each host as well
+        meta["qd_do"] = meta.pop("qd_command")
     factors = []
     for f in varied:
         f = json.loads(json.dumps(f))
@@ -2719,16 +2884,16 @@ def response_columns(st, name):
     out = []
     for _, es in sorted(point_runs(st, name).items()):
         for e in es:
-            t = e.load("data")
             skip = factors | set(BOOKKEEPING) | set(VOLATILE) | \
                 set(("status", "error"))
             if hasattr(e, "setting_columns"):
                 skip |= e.setting_columns()
-            for c in t.columns:
-                if c in out or c in skip:
-                    continue
-                if t.kind(c) == "num":
-                    out.append(c)
+            for t in point_tables(e):
+                for c in t.columns:
+                    if c in out or c in skip:
+                        continue
+                    if t.kind(c) == "num":
+                        out.append(c)
     return out
 
 
