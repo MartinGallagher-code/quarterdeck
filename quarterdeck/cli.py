@@ -3409,6 +3409,8 @@ def cmd_compare(args):
         return compare_study(args)
     if args.sort:
         die("--sort orders a study's runs: it goes with --study")
+    if args.per:
+        die("--per groups a study's rows: it goes with --study")
     refs, last, st = list(args.refs), args.last, None
     if last is not None:
         m = re.match(r"^([0-9]+)(?:@(.+))?$", last)
@@ -3445,10 +3447,9 @@ def compare_study(args):
     """compare --study STUDY: every run of every design of a study, a row
     per run and host, with every factor's level as a column (QD-070)."""
     from . import study as studymod
-    for flag, v in (("--baseline", args.baseline), ("--group", args.group),
-                    ("--last", args.last), ("--peers", args.peers),
-                    ("--key", args.key), ("--campaigns", args.campaigns),
-                    ("--table", args.table)):
+    for flag, v in (("--baseline", args.baseline), ("--last", args.last),
+                    ("--peers", args.peers), ("--key", args.key),
+                    ("--campaigns", args.campaigns), ("--table", args.table)):
         if v:
             die("--study lines up every run of a study's designs: leave %s "
                 "out" % flag)
@@ -3456,20 +3457,24 @@ def compare_study(args):
         die("--study STUDY names what is compared: no RUN as well")
     st = home_store(args)
     cols = [c.strip() for c in (args.column or "").split(",") if c.strip()]
-    s = studymod.build(st, args.study, cols, args.agg)
+    s = studymod.build(st, args.study, cols, args.agg, per=args.per,
+                       group=args.group)
     t = s.table
     rows = query.where(t, args.where or [])
     if args.sort:
         rows = query.sort_rows(t, rows, args.sort)
     shown = t.derive(rows=rows)
     w = width_of(args)
-    lines = ["%s compare --study %s -- %s, %s (a run on one host each)%s; "
-             "each response the %s of the host's rows, blank where not "
+    one = "drive" if s.drives else "host"
+    lines = ["%s compare --study %s -- %s, %s (a run on one %s each)%s%s; "
+             "each response the %s of the %s's rows, blank where not "
              "measured" % (
                  PROG, s.name, plural(len(s.designs), "design"),
-                 plural(len(t.rows), "row"),
+                 plural(len(t.rows), "row"), one,
                  (", %d shown" % len(rows)) if len(rows) != len(t.rows)
-                 else "", s.agg)]
+                 else "",
+                 (", only %s" % sel_heading(s.sel, s.members))
+                 if s.sel is not None else "", s.agg, one)]
     import textwrap
     wrap = max(40, (w or 80) - 2)
 
@@ -3497,8 +3502,7 @@ def compare_study(args):
     for n in s.notes:
         said("note: %s" % n)
     lines.append("")
-    nr = len(s.responses)
-    nums = [1] + list(range(3, 3 + nr)) + [
+    nums = [1] + [t.index(n) for n, _ in s.responses] + [
         i for i, c in enumerate(t.columns)
         if c in s.factors and all(tablemod.to_num(v) is not None
                                   for v in t.values(c) if v.strip())]
@@ -3510,7 +3514,12 @@ def compare_study(args):
             "-- -c fewer responses, --width, or --format csv)"
     lines.extend(tl)
     tips = [("%s compare --study %s --sort -%s" % (
-        PROG, s.name, s.responses[0][0]), "the best runs first"),
+        PROG, s.name, s.responses[0][0]), "the best runs first")]
+    if s.drives and s.sel is None:
+        tips.append(("%s compare --study %s --per model --group MODEL" % (
+            PROG, s.name), "one drive model's rows, and so on: --per "
+            "drive, host"))
+    tips += [
         ("%s compare --study %s --format csv" % (PROG, s.name),
          "every run, every factor, for a spreadsheet"),
         ("%s web" % PROG, "the study in a browser: sort, filter, chart")]
@@ -6261,52 +6270,13 @@ def ask_responses(doemod, found):
 
 
 def doe_sels(args, st, doemod, name, cfg, one=None):
-    """The groups an analysis of the design `name` reads (QD-073):
-    [(drives.Selection or None, [its targets, host:drive])], None being
-    every row with one value a point, as before drives.  --per defaults to
-    the design's own (a follow-up's metadata.qd_group), else model where
-    its hosts named drives, else fleet; --group picks one group, which a
-    follow-up made for one group also names; --block makes each host's or
-    drive's value an observation.  one: what needs a single group (the
-    words of the refusal when there are several)."""
-    meta = cfg.get("metadata") or {}
-    own = drivesmod.from_meta(meta.get("qd_group")) \
-        if isinstance(meta, dict) else None
-    per = args.per or (own.per if own else None) or \
-        ("model" if doemod.has_drives(st, name) else "fleet")
-    same = own is not None and own.per == per
-    block = args.block if args.block else (own.block if same else None)
-    group = args.group
-    if group is None and same and own.group is not None:
-        group = own.group
-    drivesmod.Selection(per, None, block)       # refuses what cannot be
-    if per == "fleet":
-        if group not in (None, "fleet"):
-            die("--group %s with --per fleet: the fleet is one group (--per "
-                "model, host or drive to pick one)" % group)
-        if not block:
-            return [(None, [])]
-        return [(drivesmod.Selection("fleet", None, block),
-                 [t for _, ts in doemod.groups(st, name, "drive")
-                  for t in ts])]
-    gs = doemod.groups(st, name, per)
-    if group is not None:
-        known = dict(gs)
-        if group not in known:
-            die("%s has no %s %r%s" % (
-                name, per, group, (": its %ss are %s" % (
-                    per, ", ".join(g for g, _ in gs))) if gs else
-                " (none of its points has run)"))
-        gs = [(group, known[group])]
-    if not gs:
-        die("%s: none of its points has run, so it has no %ss to analyse "
-            "(%s doe status %s)" % (name, per, PROG, name))
-    if one and len(gs) > 1:
-        die("%s is for one group, and %s has %s under --per %s: --group "
-            "NAME, one of %s (or --per fleet: every drive as one)" % (
-                one, name, plural(len(gs), per), per,
-                ", ".join(g for g, _ in gs)))
-    return [(drivesmod.Selection(per, g, block), ts) for g, ts in gs]
+    """The groups an analysis of the design `name` reads (QD-073), as
+    doemod.selections chooses them from --per, --group and --block (qd
+    web's picker chooses through it too, QD-085): [(drives.Selection or
+    None, [its targets, host:drive])], None being every row with one value
+    a point.  one: what needs a single group."""
+    return doemod.selections(st, name, cfg, args.per, args.group,
+                             args.block, one)
 
 
 def sel_heading(sel, members):
@@ -6325,9 +6295,7 @@ def doe_analyze_lines(args, st, doemod, rcfg, cols, sel, members):
     if args.report is not None:
         key = doemod.report_key(rcfg, cols)
         if key:
-            if sel is not None:
-                key += "@" + (sel.group or sel.per) + (
-                    "-by-" + sel.block if sel.block else "")
+            key = doemod.sel_key(key, sel)
             report = doemod.report_dir(st, args.target, key,
                                        args.report or None)
     text, allr, effects, matrix = doemod.analyze(
@@ -6587,9 +6555,7 @@ def doe_surface(args, st, doemod):
     for sel, members in sels:
         report = None
         if args.report is not None:
-            key = col if sel is None else "%s@%s%s" % (
-                col, sel.group or sel.per,
-                ("-by-" + sel.block) if sel.block else "")
+            key = doemod.sel_key(col, sel)
             report = doemod.report_dir(st, args.target, key,
                                        args.report or None)
         s = doemod.surface(st, args.target, col, args.agg, report=report,
@@ -9544,7 +9510,8 @@ def build_parser():
                     help="the last N runs of the same thing (5), in "
                     "--store or STORE")
     sp.add_argument("--group", metavar="NAME",
-                    help="every run of a campaign or a design")
+                    help="every run of a campaign or a design; with "
+                    "--study, only the rows of one group (--per)")
     sp.add_argument("--campaigns", nargs=2, metavar=("A", "B"),
                     help="two whole campaigns (or designs) side by side: "
                     "every part of each, host by host, each column's value "
@@ -9555,6 +9522,10 @@ def build_parser():
                     "-c the responses (default the configs')")
     sp.add_argument("--sort", metavar="COLS",
                     help="--study: order the runs (-COL descending)")
+    sp.add_argument("--per", choices=list(drivesmod.PERS),
+                    help="--study: a group is each drive, drive model, host "
+                    "or the fleet; --group NAME its rows (default: every "
+                    "row)")
     sp.add_argument("--baseline", metavar="RUN|NAME",
                     help="what the others are measured against: a run (the "
                     "first), or a qualified baseline's NAME (qd baseline "

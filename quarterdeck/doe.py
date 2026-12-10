@@ -480,6 +480,103 @@ def groups(st, name, per):
     return [(g, out[g]) for g in order]
 
 
+def own_group(cfg):
+    """The drive group a design was made for (a follow-up's
+    metadata.qd_group), as a drives.Selection, or None."""
+    meta = cfg.get("metadata") or {}
+    return drivesmod.from_meta(meta.get("qd_group")) \
+        if isinstance(meta, dict) else None
+
+
+def default_per(st, name, cfg):
+    """--per when none is given: the design's own (a follow-up's), else
+    model where its hosts named drives, else fleet."""
+    own = own_group(cfg)
+    return (own.per if own else None) or \
+        ("model" if has_drives(st, name) else "fleet")
+
+
+def selections(st, name, cfg, per=None, group=None, block=None, one=None):
+    """The groups an analysis of the design `name` reads (QD-073):
+    [(drives.Selection or None, [its targets, host:drive])], None being
+    every row with one value a point, as before drives.  per defaults as
+    default_per says; group picks one group, which a follow-up made for one
+    group also names; block makes each host's or drive's value an
+    observation.  one: what needs a single group (the words of the refusal
+    when there are several).  `qd doe analyze`, next, surface and optimize
+    read --per, --group and --block through this, and qd web its picker
+    (QD-085), so the two choose alike."""
+    from .common import PROG, plural
+    own = own_group(cfg)
+    per = per or default_per(st, name, cfg)
+    same = own is not None and own.per == per
+    block = block if block else (own.block if same else None)
+    if group is None and same and own.group is not None:
+        group = own.group
+    drivesmod.Selection(per, None, block)       # refuses what cannot be
+    if per == "fleet":
+        if group not in (None, "fleet"):
+            die("--group %s with --per fleet: the fleet is one group (--per "
+                "model, host or drive to pick one)" % group)
+        if not block:
+            return [(None, [])]
+        return [(drivesmod.Selection("fleet", None, block),
+                 [t for _, ts in groups(st, name, "drive") for t in ts])]
+    gs = groups(st, name, per)
+    if group is not None:
+        known = dict(gs)
+        if group not in known:
+            die("%s has no %s %r%s" % (
+                name, per, group, (": its %ss are %s" % (
+                    per, ", ".join(g for g, _ in gs))) if gs else
+                " (none of its points has run)"))
+        gs = [(group, known[group])]
+    if not gs:
+        die("%s: none of its points has run, so it has no %ss to analyse "
+            "(%s doe status %s)" % (name, per, PROG, name))
+    if one and len(gs) > 1:
+        die("%s is for one group, and %s has %s under --per %s: --group "
+            "NAME, one of %s (or --per fleet: every drive as one)" % (
+                one, name, plural(len(gs), per), per,
+                ", ".join(g for g, _ in gs)))
+    return [(drivesmod.Selection(per, g, block), ts) for g, ts in gs]
+
+
+def pers_of(st, name):
+    """What a design's rows can be grouped by, as qd web's picker offers
+    it: model and drive where its hosts named drives, host where it has
+    run anywhere, and the fleet always."""
+    out = []
+    if has_drives(st, name):
+        out.extend(["model", "drive"])
+    if any(h for rs in point_runs(st, name).values() for e in rs
+           for h, _, _, _ in run_targets(e)):
+        out.append("host")
+    return out + ["fleet"]
+
+
+def view(st, name, cfg, per=None, group=None):
+    """The one group of a design qd web shows at a time (QD-085): ({"per",
+    "group" (None: every row), "members" (its targets), "pers" (what the
+    picker offers), "default_per" (the terminal's --per when none is
+    given), "groups" ([[group, [members]]] under per)}, the
+    drives.Selection the engine reads it with: None, every row pooled).
+    per defaults as `qd doe analyze`'s does, and group to the design's
+    own, else the first: the terminal prints every group in turn, the page
+    one at a time."""
+    per = per or default_per(st, name, cfg)
+    gs = groups(st, name, per) if per != "fleet" else []
+    if group is None and gs:
+        own = own_group(cfg)
+        group = own.group if own is not None and own.per == per and \
+            own.group is not None else gs[0][0]
+    (sel, members), = selections(st, name, cfg, per, group)
+    return {"per": per, "group": sel.group if sel is not None else None,
+            "members": members, "pers": pers_of(st, name),
+            "default_per": default_per(st, name, cfg),
+            "groups": [[g, ts] for g, ts in gs]}, sel
+
+
 def point_targets(runs, sel=None):
     """(targets that answered ok, every target) of a point's runs, each
     (host, drive), in the order they ran."""
@@ -507,16 +604,23 @@ def names(st):
 STATUS_COLUMNS = ["point", "block", "factors", "runs", "last_run", "ok"]
 
 
-def status_rows(st, name):
+def status_rows(st, name, sel=None):
     """(the design's row, a STATUS_COLUMNS row per point, how many points
-    have been measured: a host answered ok)."""
+    have been measured: a host answered ok).  With sel (drives.Selection)
+    naming a group, of that group alone (qd web's picker, QD-085): a
+    point's runs that ran on one of its targets, and its targets that
+    answered of those they ran on."""
     row, _, matrix = load(st, name)
     runs = point_runs(st, name)
     drives = has_drives(st, name)
+    one = sel is not None and sel.group is not None
     rows, done = [], 0
     for rid, blk, lv in points(matrix):
         rs = runs.get(rid, [])
-        done += 1 if answered(rs) else 0
+        if one:
+            rs = [e for e in rs if any(sel.wants(h_, d, m)
+                                       for h_, d, m, _ in run_targets(e))]
+        done += 1 if answered(rs, sel if one else None) else 0
         last = rs[-1] if rs else None
         h = (last.meta.get("hosts") or {}) if last else {}
         if last is not None and is_do(last):
@@ -528,7 +632,10 @@ def status_rows(st, name):
                          "exit %s" % last.meta.get("rc", "?")
                          if last.meta.get("rc") != 0 else "nothing filed"])
             continue
-        if drives and rs:
+        if one and rs:
+            okd, alld = point_targets(rs, sel)
+            h = {"ok": len(okd), "total": len(alld)}
+        elif drives and rs:
             # a point is a run per drive slot (or one with every drive):
             # the drives that answered of all it ran on
             okd, alld = point_targets(rs)
@@ -2829,6 +2936,16 @@ def report_key(cfg, columns=None):
     if not sp:
         return None
     return ",".join(c for _, c, _ in sp)
+
+
+def sel_key(key, sel):
+    """What one group's report is kept under (sel, a drives.Selection):
+    the key, @ the group (or the per), -by- the block -- `qd doe analyze
+    --per --group --report` keeps it there, and qd web links it."""
+    if sel is None:
+        return key
+    return key + "@" + (sel.group or sel.per) + (
+        "-by-" + sel.block if sel.block else "")
 
 
 def report_dir(st, name, column, where=None):

@@ -1488,10 +1488,38 @@
     const view = clear($("view"));
     const charts = g.kind === "design" ? h("div", { id: "design-charts" }) : null;
     if (charts) view.append(charts);
-    view.append(h("div", { class: "card" },
+    const table = h("div", { class: "card" },
       h("h3", { text: g.rows.length + " " + (g.kind === "design" ? "points" : "parts") }),
-      plainTable(g.columns, rows, { numeric: g.columns.map((c, j) => ["hosts", "runs", "point", "block"].includes(c) ? j : -1) })));
-    if (charts) designCharts(g, charts).catch(showError);
+      plainTable(g.columns, rows, { numeric: g.columns.map((c, j) => ["hosts", "runs", "point", "block"].includes(c) ? j : -1) }));
+    view.append(table);
+    if (charts) designCharts(g, charts, table).catch(showError);
+  }
+
+  // What a design's or a study's rows can be grouped by (QD-085), as the
+  // engine offers it (d.pers), and the groups under the one picked
+  // (d.groups): the picker re-asks the server, which narrows the rows and
+  // works out every figure of the group.
+  const PER_WORDS = { model: "drive model", drive: "drive", host: "host", fleet: "nothing" };
+
+  function groupPicker(d, fleet, onPer, onGroup) {
+    if (!d.pers || d.pers.length < 2) return null;
+    return [select("Group by", d.per, d.pers.map((p) => [p, p === "fleet" ? fleet : PER_WORDS[p] || p]), onPer),
+      d.per !== "fleet" && d.groups.length ? select(PER_WORDS[d.per] ? PER_WORDS[d.per].charAt(0).toUpperCase() + PER_WORDS[d.per].slice(1) : "Group",
+        d.group, d.groups.map((x) => [x[0], x[0]]), onGroup) : null];
+  }
+
+  // Which rows a figure is of: "drive model PM9A3: h1:/srv/a, h2:/srv/a"
+  function groupWords(d) {
+    if (d.group === null || d.group === undefined) return "";
+    const who = (d.members || []).filter((m) => m !== d.group);
+    return (PER_WORDS[d.per] || d.per) + " " + d.group +
+      (who.length ? " (" + who.slice(0, 6).join(", ") + (who.length > 6 ? " and " + (who.length - 6) + " more" : "") + ")" : "");
+  }
+
+  // The flags the terminal takes for the group the page shows
+  function groupArgs(d, defaultPer) {
+    if (d.group !== null && d.group !== undefined) return " --per " + d.per + " --group " + shq(d.group);
+    return d.per !== defaultPer ? " --per " + d.per : "";
   }
 
   // -------------------------------------------------------------------------
@@ -1501,27 +1529,37 @@
   // figure and is drawn as a gap, never as zero.
   // -------------------------------------------------------------------------
 
-  async function designCharts(g, box) {
-    const d = await api("/api/design", { name: g.name, c: S.p.c || null, agg: S.p.agg || null });
+  async function designCharts(g, box, table) {
+    const d = await api("/api/design", { name: g.name, c: S.p.c || null, agg: S.p.agg || null,
+      per: S.p.per || null, group: S.p.pgroup || null });
     if (S.g !== g.name) return;
     clear(box);
     const col = d.column;
-    const cmd = "qd doe analyze " + shq(g.name) + " -c " + shq(col || "COLUMN");
+    const where = groupArgs(d, d.default_per);
+    const cmd = "qd doe analyze " + shq(g.name) + " -c " + shq(col || "COLUMN") + where;
+    const redo = () => { writeHash(); designCharts(g, box, table).catch(showError); };
+    const picker = groupPicker(d, "nothing: every host and drive pooled",
+      (v) => { S.p.per = v; S.p.pgroup = ""; redo(); }, (v) => { S.p.pgroup = v; redo(); });
+    if (table) pointsTable(d, table);
     if (!col) {
       box.append(h("div", { class: "card" }, h("h3", { text: "Effects" }),
+        picker ? h("div", { class: "controls" }, picker) : null,
         h("p", { class: "empty", text: "No point has a numeric column to chart yet: qd doe status " + g.name + " says which are measured." })));
       return;
     }
-    const redo = () => { writeHash(); designCharts(g, box).catch(showError); };
     const card = h("div", { class: "card" });
-    card.append(h("h3", { text: "Effects on " + col }));
-    card.append(h("div", { class: "controls" },
+    card.append(h("h3", { text: "Effects on " + col + (d.group !== null ? ", " + (PER_WORDS[d.per] || d.per) + " " + d.group : "") }));
+    const over = d.pers.includes("drive") ? "drives" : "hosts";
+    card.append(h("div", { class: "controls" }, picker,
       select("Column", col, d.columns.map((c) => [c, c]), (v) => { S.p.c = v; S.p.pair = ""; redo(); }),
-      select("Each point", d.agg, [["median", "median over hosts"], ["mean", "mean over hosts"],
-        ["min", "min over hosts"], ["max", "max over hosts"]], (v) => { S.p.agg = v; redo(); })));
-    const notes = [d.measured + " of " + d.total + " points have a " + col +
+      select("Each point", d.agg, [["median", "median over " + over], ["mean", "mean over " + over],
+        ["min", "min over " + over], ["max", "max over " + over]], (v) => { S.p.agg = v; redo(); })));
+    const notes = [];
+    if (d.group !== null) notes.push("Only the rows of " + groupWords(d) + ".");
+    else if (d.pers.includes("model")) notes.push("Every host and drive pooled: the drives' differences are averaged away.");
+    notes.push(d.measured + " of " + d.total + " points have a " + col +
       (d.measured < d.total ? "; the rest are left out of every figure, not counted as zero" : "") + ".",
-      "Plain means of the points measured. doe's analysis has the statistics (significance, ANOVA): " + cmd + "."];
+      "Plain means of the points measured. doe's analysis has the statistics (significance, ANOVA): " + cmd + ".");
     card.append(h("ul", { class: "notes" }, notes.map((n) => h("li", { text: n }))));
     if (d.report) {
       card.append(h("p", null, d.report.url ?
@@ -1579,6 +1617,29 @@
     }
   }
 
+  // The design's points, of the group the picker shows: the engine's
+  // status rows for it (doe.status_rows: its runs, and its drives or hosts
+  // that answered), and each point's value of the column (doe.effects:
+  // blank where the group measured nothing, never zero)
+  function pointsTable(d, card) {
+    const st = d.status;
+    const byPoint = new Map((d.points || []).map((p) => [String(p.point), p]));
+    const col = d.column && d.points ? d.column : null;
+    const columns = st.columns.concat(col ? ["samples", col] : []);
+    const li = st.columns.indexOf("last_run");
+    const rows = st.rows.map((r) => {
+      const cells = r.map((v, j) => j === li && v ?
+        h("button", { type: "button", class: "link mono", text: v, onclick: (ev) => { ev.stopPropagation(); openEntry(v); } }) : v);
+      if (!col) return cells;
+      const p = byPoint.get(r[0]);
+      return cells.concat(p ? [String(p.samples), p.value === null ? "" : fmtNum(p.value)] : ["", ""]);
+    });
+    clear(card).append(h("h3", { text: st.rows.length + " points" + (d.group !== null ? ", " + (PER_WORDS[d.per] || d.per) + " " + d.group : "") }),
+      d.group !== null ? h("p", { class: "count", text: st.done + " of " + st.rows.length + " measured on " + groupWords(d) +
+        "; ok: its " + (d.pers.includes("drive") ? "drives" : "hosts") + " that answered of those the point ran on." }) : null,
+      plainTable(columns, rows, { numeric: columns.map((c, j) => ["hosts", "runs", "point", "block", "samples"].includes(c) || c === col ? j : -1) }));
+  }
+
   // -------------------------------------------------------------------------
   // A design's response surface (QD-071): doe's fitted model, stationary
   // point and optimum, and contours of each factor pair.  Every figure is
@@ -1590,9 +1651,10 @@
   async function surfaceCard(g, d, col, box) {
     clear(box).append(h("h3", { text: "Response surface of " + col }),
       h("p", { class: "count", text: "doe is fitting the surface…" }));
-    const s = await api("/api/surface", { name: g.name, c: col, agg: d.agg });
+    const s = await api("/api/surface", { name: g.name, c: col, agg: d.agg, per: d.per, group: d.group });
     if (S.g !== g.name) return;
-    const cmd = "qd doe surface " + shq(g.name) + " -c " + shq(s.response);
+    const cmd = "qd doe surface " + shq(g.name) + " -c " + shq(s.response) +
+      groupArgs(s, d.default_per);
     clear(box).append(h("h3", { text: "Response surface of " + s.response + " (" + (s.optimize === "minimize" ? "minimise" : "maximise") + ")" }));
     const f = s.fit, sp = s.stationary, best = s.optimum;
     const notes = [];
@@ -1775,17 +1837,19 @@
 
   function studyCli(d) {
     return ["qd compare --study", shq(S.s), S.p.c ? "-c " + shq(S.p.c) : "",
-      S.sort ? "--sort " + shq(S.sort) : "", whereArgs()].filter(Boolean).join(" ");
+      groupArgs(d, "fleet").trim(), S.sort ? "--sort " + shq(S.sort) : "", whereArgs()].filter(Boolean).join(" ");
   }
 
   async function viewStudy(view) {
     const d = await api("/api/study", { study: S.s, c: S.p.c || null, where: S.where,
-      sort: S.sort || null, factor: S.p.factor || null, response: S.p.response || null });
+      sort: S.sort || null, factor: S.p.factor || null, response: S.p.response || null,
+      per: S.p.per || null, group: S.p.pgroup || null });
     const head = clear($("head"));
     head.append(h("h1", { text: d.study }));
     head.append(h("div", { class: "meta" }, h("span", { class: "kind", text: "study" }),
       h("span", { text: d.designs.length + " designs" }),
-      h("span", { text: "each response the " + d.agg + " of a host's rows; blank: not measured" })));
+      d.group !== null ? h("span", { text: "only " + groupWords(d) }) : null,
+      h("span", { text: "each response the " + d.agg + " of a " + (d.drives ? "drive" : "host") + "'s rows; blank: not measured" })));
     renderFilterbar(d.matched === d.total ? d.total + " rows" : d.matched + " of " + d.total + " rows");
     renderCli(studyCli(d));
     clear(view);
@@ -1809,6 +1873,9 @@
       "aria-label": "Responses" });
     const ch = d.chart;
     view.append(h("div", { class: "controls" },
+      groupPicker(d, "nothing: every row",
+        (v) => { S.p.per = v; S.p.pgroup = ""; S.where = []; renderView(); },
+        (v) => { S.p.pgroup = v; renderView(); }),
       h("label", { title: "columns, or the configs' response names, comma-separated" }, "Responses", cIn,
         h("button", { type: "button", text: "Apply", onclick: () => {
           S.p.c = cIn.value.trim(); S.p.response = ""; S.sort = ""; renderView(); } })),
@@ -1821,11 +1888,12 @@
     if (ch) {
       const cc = h("div", { class: "card" });
       view.append(cc);
-      cc.append(h("h3", { text: ch.response + " against " + ch.factor + ", every design" }));
+      cc.append(h("h3", { text: ch.response + " against " + ch.factor + ", every design" +
+        (d.group !== null ? ", " + (PER_WORDS[d.per] || d.per) + " " + d.group : "") }));
       cc.append(studyChart(ch, Math.max(320, view.clientWidth - 34)));
       cc.append(h("div", { class: "legend" }, ch.series.map((sr, i) =>
         h("span", null, h("span", { class: "key", style: { background: seriesColor(i) } }), sr.group))));
-      cc.append(h("p", { class: "count", text: "A dot is a run on a host; the line joins each design's median at each level." +
+      cc.append(h("p", { class: "count", text: "A dot is a run on a " + (d.drives ? "drive" : "host") + "; the line joins each design's median at each level." +
         (ch.unmeasured ? " " + ch.unmeasured + " not measured, not drawn." : "") }));
     }
     const thead = h("tr", null, d.columns.map((c) => {

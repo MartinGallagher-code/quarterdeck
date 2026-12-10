@@ -22,12 +22,19 @@ The designs differ in their factors and points, which is the point of a
 study; what joins them is the factor's name.  The chart of a response
 against a factor is worked out here too, each design a series, with the
 response's median at each level, so the page draws and never computes.
+
+Where the hosts named their drives (QD-073) a row is a run and a drive,
+with the drive's file and model as columns, and the rows can be narrowed
+to one group as `qd doe analyze --per` makes them (QD-085): one drive
+model, one host or one drive -- `qd compare --study --per --group`, and
+qd web's picker.
 """
 
-from .common import die
-from . import doe as doemod, stats, table as tablemod
+from .common import die, plural
+from . import doe as doemod, drives as drivesmod, stats, table as tablemod
 
 LEAD = ["design", "point", "host"]
+DRIVE_LEAD = [drivesmod.DRIVE, drivesmod.MODEL]     # after host, with drives
 TAIL = ["status", "run"]
 NOT_AGGS = ("distinct", "first", "last", "top", "worst", "auto", "count")
 
@@ -71,7 +78,9 @@ def study_or_die(st, study):
 
 
 class Design(object):
-    def __init__(self, st, name):
+    def __init__(self, st, name, sel=None):
+        """sel (drives.Selection): measured counts the points a target of
+        its group answered, not any target."""
         self.name = name
         self.row, self.cfg, self.matrix = doemod.load(st, name)
         self.points = doemod.points(self.matrix)
@@ -83,8 +92,22 @@ class Design(object):
         fol = meta.get("qd_follows") if isinstance(meta, dict) else None
         self.follows = fol if isinstance(fol, dict) else {}
         self.runs = doemod.point_runs(st, name)
+        self.measure(sel)
+
+    def measure(self, sel=None):
         self.measured = sum(1 for rid, _, _ in self.points
-                            if doemod.answered(self.runs.get(rid, [])))
+                            if doemod.answered(self.runs.get(rid, []), sel))
+
+    def targets(self):
+        """[(host, drive, model)]: every target its runs had, in the order
+        first run."""
+        out = []
+        for _, rs in sorted(self.runs.items()):
+            for e in rs:
+                for h, d, m, _ in doemod.run_targets(e):
+                    if h and (h, d, m) not in out:
+                        out.append((h, d, m))
+        return out
 
     def json(self):
         return {"name": self.name, "operation": self.operation,
@@ -107,6 +130,11 @@ class Study(object):
         self.agg = "median"
         self.table = None       # a tablemod.Table: every run and host
         self.notes = []
+        self.drives = False     # whether a design's hosts named drives
+        # the rows shown (QD-085): one group under per, or every row
+        self.per, self.sel, self.members = "fleet", None, []
+        self.groups = []        # [(group, [its targets])] under per
+        self.pers = ["fleet"]   # what the rows can be grouped by
 
     def json(self):
         return {"study": self.name, "agg": self.agg,
@@ -114,7 +142,63 @@ class Study(object):
                 "factors": self.factors,
                 "constant": [[k, v] for k, v in self.constant],
                 "responses": [[n, c] for n, c in self.responses],
-                "notes": self.notes}
+                "notes": self.notes, "drives": self.drives,
+                "per": self.per,
+                "group": self.sel.group if self.sel is not None else None,
+                "members": self.members, "pers": self.pers,
+                "groups": [[g, ts] for g, ts in self.groups]}
+
+
+def groups_of(designs, per):
+    """[(group, [its targets, as host:drive])] a study's runs fall in
+    under per, in the order first run (doe.groups, over every design)."""
+    order, out = [], {}
+    for d in designs:
+        for h, dr, m in d.targets():
+            g = drivesmod.key(per, h, dr, m)
+            if g not in out:
+                order.append(g)
+                out[g] = []
+            t = drivesmod.target_label(h, dr)
+            if t not in out[g]:
+                out[g].append(t)
+    return [(g, out[g]) for g in order]
+
+
+def pick(study, designs, per=None, group=None, first=False):
+    """Which rows a study shows (QD-085): (per, the drives.Selection of
+    one group or None for every row, [(group, [targets])] under per).
+    Every row unless a group is asked for; --group alone is a drive model
+    where the hosts named drives, else a host.  Under a per other than
+    fleet the group is the one named, else the only one, else (first, as
+    qd web shows one at a time) the first; else which is asked."""
+    drives = any(dr for d in designs for _, dr, _ in d.targets())
+    if per is None:
+        per = "fleet" if group is None else ("model" if drives else "host")
+    drivesmod.Selection(per)        # refuses a per there is not
+    if per == "fleet":
+        if group not in (None, "fleet"):
+            die("--group %s with --per fleet: the fleet is one group (--per "
+                "model, host or drive to pick one)" % group)
+        return per, None, []
+    gs = groups_of(designs, per)
+    if group is not None:
+        if group not in dict(gs):
+            die("the study %s has no %s %r%s" % (
+                study, per, group, (": its %ss are %s" % (
+                    per, ", ".join(g for g, _ in gs))) if gs else
+                " (none of its points has run)"))
+    elif not gs:
+        die("the study %s: none of its points has run, so it has no %ss"
+            % (study, per))
+    elif len(gs) > 1 and not first:
+        die("--per %s: which %s? The study %s has %s: --group NAME, one of "
+            "%s (or --per fleet: every row)" % (
+                per, per, study, plural(len(gs), per),
+                ", ".join(g for g, _ in gs)))
+    else:
+        group = gs[0][0]
+    return per, drivesmod.Selection(per, group), gs
 
 
 def response_specs(designs, columns, required=True):
@@ -138,15 +222,27 @@ def response_specs(designs, columns, required=True):
     return out
 
 
-def build(st, study, columns=None, agg="median", required=True):
+def build(st, study, columns=None, agg="median", required=True, per=None,
+          group=None, first=False):
     """Every run of every design of a study, as a Study (with no response
-    columns, when not required and the configs name none)."""
+    columns, when not required and the configs name none).  per and group
+    narrow the rows to one group (pick says how, QD-085)."""
     if agg in NOT_AGGS or agg not in stats.AGGS:
         die("a study reduces each host's rows to one number: --agg median, "
             "mean, min, max, sum, stdev, range or p05..p99 (not %s)" % agg)
     s = Study()
     s.name, s.agg = study, agg
     s.designs = [Design(st, n) for n in study_or_die(st, study)]
+    s.drives = any(dr for d in s.designs for _, dr, _ in d.targets())
+    s.pers = (["model", "drive"] if s.drives else []) + \
+        (["host"] if any(d.targets() for d in s.designs) else []) + ["fleet"]
+    s.per, s.sel, s.groups = pick(study, s.designs, per, group, first)
+    if s.sel is not None:
+        s.members = dict(s.groups)[s.sel.group]
+        for d in s.designs:
+            d.measure(s.sel)
+    sel = s.sel
+    lead = LEAD + (DRIVE_LEAD if s.drives else [])
     s.responses = response_specs(s.designs, columns, required)
     # every factor any design varied or held, varied ones first
     names = []
@@ -171,12 +267,12 @@ def build(st, study, columns=None, agg="median", required=True):
         else:
             s.factors.append(f)
     rnames = [n for n, _ in s.responses]
-    clash = [c for c in rnames + s.factors if c in LEAD + TAIL]
+    clash = [c for c in rnames + s.factors if c in lead + TAIL]
     clash += [n for n in rnames if n in s.factors]
     if clash:
-        die("a study's table names its columns design, point, host, status, "
-            "run, each factor and each response: %s is two of them"
-            % clash[0])
+        die("a study's table names its columns %s, each factor and each "
+            "response: %s is two of them"
+            % (", ".join(lead + TAIL), clash[0]))
     rows = []
     for d in s.designs:
         held = dict(d.held)
@@ -185,12 +281,16 @@ def build(st, study, columns=None, agg="median", required=True):
             fcells = [lv[f] if f in lv else held.get(f, "")
                       for f in s.factors]
             for e in d.runs.get(rid, []):
-                for host, status, vals in run_cells(e, s.responses, agg):
+                for host, drive, model, status, vals in \
+                        run_cells(e, s.responses, agg):
+                    if sel is not None and not sel.wants(host, drive, model):
+                        continue
                     rows.append([d.name, str(rid), host] +
+                                ([drive, model] if s.drives else []) +
                                 [stats.fmt_num(v, 8) if v is not None
                                  else "" for v in vals] + fcells +
                                 [status, e.id])
-    s.table = tablemod.Table(LEAD + rnames + s.factors + TAIL, rows,
+    s.table = tablemod.Table(lead + rnames + s.factors + TAIL, rows,
                              name=study, source="study %s" % study)
     unknown = [d.name for d in s.designs
                if any(f not in d.varied and f not in dict(d.held)
@@ -202,27 +302,30 @@ def build(st, study, columns=None, agg="median", required=True):
 
 
 def run_cells(e, responses, agg):
-    """[(host, its status, [one value per response or None])] for a run:
-    every host the run had, each response the agg of that host's numbers
-    on rows that are ok (on its family's base scale, as `qd doe analyze`
-    reads them)."""
+    """[(host, drive, model, its status, [one value per response or
+    None])] for a run: every target the run had (a host, or one drive of
+    it), each response the agg of that target's numbers on rows that are
+    ok (on its family's base scale, as `qd doe analyze` reads them)."""
     if doemod.is_do(e):
         return do_run_cells(e, responses, agg)
     t = e.load("data")
     hi = t.index("host") if t.has("host") else None
     si = t.index("status") if t.has("status") else None
-    hosts = [(h.get("host", ""), h.get("status", ""))
-             for h in e.store.host_rows(e.id) if h.get("host")]
+    di = t.index(drivesmod.DRIVE) if t.has(drivesmod.DRIVE) else None
+    hosts = [(h, d, m, s) for h, d, m, s in doemod.run_targets(e) if h]
     if not hosts:
         seen = []
         for r in t.rows:
             k = r[hi] if hi is not None else ""
             if k not in seen:
                 seen.append(k)
-        hosts = [(k, "") for k in seen]
+        hosts = [(k, "", "", "") for k in seen]
     out = []
-    for host, status in hosts:
-        rows = [r for r in t.rows if hi is None or r[hi] == host]
+    for host, drive, model, status in hosts:
+        # a host's drives (all of them at once, --drives-together) are
+        # rows of one run: each drive's rows its own
+        rows = [r for r in t.rows if (hi is None or r[hi] == host) and
+                (di is None or not drive or r[di] == drive)]
         if not status and si is not None and rows:
             status = rows[0][si]
         vals = []
@@ -238,7 +341,7 @@ def run_cells(e, responses, agg):
                         cells.append(repr(v))
             v = stats.AGGS[agg](cells) if cells else None
             vals.append(float(v) if v is not None else None)
-        out.append((host, status, vals))
+        out.append((host, drive, model, status, vals))
     return out
 
 
@@ -257,14 +360,14 @@ def do_run_cells(e, responses, agg):
                 by[host] = [[] for _ in responses]
             by[host][i].append(repr(v))
     if not order:
-        return [("", status, [None for _ in responses])]
+        return [("", "", "", status, [None for _ in responses])]
     out = []
     for host in order:
         vals = []
         for cells in by[host]:
             v = stats.AGGS[agg](cells) if cells else None
             vals.append(float(v) if v is not None else None)
-        out.append((host, status, vals))
+        out.append((host, "", "", status, vals))
     return out
 
 
@@ -283,6 +386,7 @@ def chart(s, t, factor, response):
             response, s.name, ", ".join(names)))
     fi, vi = t.index(factor), t.index(response)
     di, pi, hi, ri = (t.index(c) for c in ("design", "point", "host", "run"))
+    dvi = t.index(drivesmod.DRIVE) if s.drives else None
     levels = [r[fi] for r in t.rows if r[fi].strip()]
     numeric = all(tablemod.to_num(v) is not None for v in levels)
     labels = None
@@ -298,7 +402,9 @@ def chart(s, t, factor, response):
         if r[di] not in series:
             series[r[di]] = []
             order.append(r[di])
-        series[r[di]].append([x, r[fi], y, r[ri], r[pi], r[hi]])
+        # where it ran: the host, or host:drive
+        series[r[di]].append([x, r[fi], y, r[ri], r[pi], r[hi] if dvi is None
+                              else drivesmod.target_label(r[hi], r[dvi])])
     out = []
     for name in order:
         pts = sorted(series[name], key=lambda p: p[0])

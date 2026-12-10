@@ -14,7 +14,9 @@ doe's own report where `qd doe analyze --report` kept one, served from
 qd's cache at /doe/, doe's response surface (doe.surface: its model,
 stationary point and optimum, and contours of each factor pair), and a
 study's runs (a screen and its follow-ups) as `qd compare --study` lines
-them up.
+them up -- each of one group of its drives or hosts where the page's
+picker names one (per, group: `--per` and `--group` in the terminal,
+QD-085).
 
 When datacenter_visualization is installed its viewer is served beside it at
 /floor/, with qd's overlays at /floor/files/, so "Floor plan" on any dataset
@@ -638,8 +640,12 @@ class Api(object):
                 if c.strip()]
         # configs that name no response's column: the runs still, and the
         # page asks which column
+        # per and group: one group's rows, as `qd compare --study --per
+        # --group` gives them (QD-085); a per with no group, its first
         s = studymod.build(self.book, one(q, "study") or "", cols,
-                           one(q, "agg") or "median", required=False)
+                           one(q, "agg") or "median", required=False,
+                           per=one(q, "per") or None,
+                           group=one(q, "group") or None, first=True)
         t, sub = self.subset(q, s.table)
         out = s.json()
         out.update({"columns": t.columns,
@@ -656,16 +662,27 @@ class Api(object):
             if factor and response else None
         return out
 
+    def view_of(self, q, name):
+        """The group of a design a request asks for (per, group), as
+        doemod.view chooses it: (what the picker shows, the Selection)."""
+        _, cfg, _ = doemod.load(self.book, name)
+        return doemod.view(self.book, name, cfg, one(q, "per") or None,
+                           one(q, "group") or None)
+
     def design(self, q):
         """A design's figures for one response column, as charts want
         them: level means (main effects), cell means (interactions), a
         Pareto of effect sizes -- doemod.effects, every number the page
         draws -- and where doe's own report is, when `qd doe analyze
-        --report` has kept one."""
+        --report` has kept one.  Of one group of its drives or hosts (per,
+        group: `qd doe analyze --per --group`, QD-085), its points table
+        too; per defaults as the terminal's does, group to the first."""
         name = one(q, "name")
         if not name or name not in doemod.names(self.book):
             die("no design %r in this store" % (name or ""))
         _, cfg, _ = doemod.load(self.book, name)
+        picked, sel = self.view_of(q, name)
+        _, rows, done = doemod.status_rows(self.book, name, sel)
         columns = doemod.response_columns(self.book, name)
         column = one(q, "c")
         if not column:
@@ -675,19 +692,25 @@ class Api(object):
                           columns[0] if columns else None)
         agg = one(q, "agg") or "median"
         out = {"design": name, "columns": columns, "column": column,
-               "agg": agg, "report": None}
+               "agg": agg, "report": None,
+               "status": {"columns": doemod.STATUS_COLUMNS, "rows": rows,
+                          "done": done}}
+        out.update(picked)
         if not column:
             return out
-        out.update(doemod.effects(self.book, name, column, agg))
+        out.update(doemod.effects(self.book, name, column, agg, sel))
         op = (cfg.get("settings") or {}).get("operation") or ""
         code = doemod.coding(cfg, out["factors"])
         out["surface"] = {
             "operation": op, "fit": op in doemod.SURFACES,
             "numeric": [f for f in out["factors"] if code[f][2] is None]}
-        path = doemod.report_path(self.book, name, column)
+        # the report `qd doe analyze --per --group --report` keeps for
+        # this group
+        key = doemod.sel_key(column, sel)
+        path = doemod.report_path(self.book, name, key)
         html, plots = doemod.report_files(path)
         if html or plots:
-            base = "/doe/" + quote(doemod.report_rel(self.book, name, column))
+            base = "/doe/" + quote(doemod.report_rel(self.book, name, key))
             out["report"] = {
                 "path": storemod.tilde(path),
                 "url": base + "/" + html if html else None,
@@ -700,12 +723,15 @@ class Api(object):
         and fit, the stationary point and its kind, the best point inside
         the design region and whether it is on the edge, and each factor
         pair's contours of doe's model -- doemod.surface, every number the
-        page draws (QD-071)."""
+        page draws (QD-071).  Of one group (per, group), as /api/design."""
         name = one(q, "name")
         if not name or name not in doemod.names(self.book):
             die("no design %r in this store" % (name or ""))
-        return doemod.surface(self.book, name, one(q, "c") or None,
-                              one(q, "agg") or "median")
+        picked, sel = self.view_of(q, name)
+        out = doemod.surface(self.book, name, one(q, "c") or None,
+                             one(q, "agg") or "median", sel=sel)
+        out.update(picked)
+        return out
 
     def raw(self, q):
         t = self.table(one(q, "e"), one(q, "t"))
