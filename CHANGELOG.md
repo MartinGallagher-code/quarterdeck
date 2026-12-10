@@ -42,6 +42,15 @@ Minor: a new picker, and `--per`/`--group` for `qd compare --study`.
   moved from the command into the engine (`doe.selections`), so the
   terminal and the page cannot choose differently; what it prints is
   unchanged.
+- `qd compare --study` took no `--group` and said to leave it out; it now
+  narrows the rows to that group.
+
+### Fixed
+- **A design's page in `qd web` opened on the wrong column** when its
+  responses name the column they read (every starter does): it matched
+  the responses by name only, so the fio starters opened on
+  `jobs.0.groupid`, all zeros. It now opens on the first response that
+  was measured, found by its column as `qd doe analyze` finds it.
 
 ## 0.58.0 — 2026-12-10
 

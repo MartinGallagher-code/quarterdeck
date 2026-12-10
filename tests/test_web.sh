@@ -510,6 +510,10 @@ t_a_designs_charts_per_group() {
     assert_eq "$(web_api "$p" '[d["per"], d["group"], d["default_per"], d["pers"], d["members"]]')" \
         '["model", "PM9A3", "model", ["model", "drive", "host", "fleet"], ["h1:/srv/nvme0/qd-fio.dat", "h2:/srv/nvme0/qd-fio.dat"]]'
     assert_eq "$(web_api "$p" '[g for g, _ in d["groups"]]')" '["PM9A3", "ST4000", "ST8000"]'
+    # with no -c the page opens on the first response, found by the
+    # column it reads (read_iops: jobs.0.read.iops), not on the first
+    # numeric column fio wrote (jobs.0.groupid)
+    assert_eq "$(web_api '/api/design?name=fio-drives-screen' 'd["column"]')" '"jobs.0.read.iops"'
     # every group of every per, in the order first run (a drive slot at
     # a time): the same figures as the terminal's
     out="$(per_group_figures)" || fail "$out"

@@ -686,7 +686,10 @@ class Api(object):
         columns = doemod.response_columns(self.book, name)
         column = one(q, "c")
         if not column:
-            wanted = [r.get("name") for r in cfg.get("responses") or []
+            # a response is matched by the column it reads (read_iops
+            # reads jobs.0.read.iops), else by its name
+            wanted = [r.get("column") or r.get("name")
+                      for r in cfg.get("responses") or []
                       if isinstance(r, dict)]
             column = next((c for c in wanted if c in columns),
                           columns[0] if columns else None)

@@ -110,9 +110,11 @@ t_compare_refuses_what_it_cannot_do() {
     qd_rc compare --study follow 2> err
     assert_status "$QD_RC" 2
     assert_contains "$(cat err)" "follow is a design of the study screen: name the study (its designs: screen, follow)"
+    # --group is one group of the study's rows (QD-085): a host here, as
+    # these hosts named no drives
     qd_rc compare --study screen --group screen 2> err
     assert_status "$QD_RC" 2
-    assert_contains "$(cat err)" "leave --group out"
+    assert_contains "$(cat err)" "the study screen has no host 'screen': its hosts are a, b"
     qd_rc compare --study screen --agg top 2> err
     assert_status "$QD_RC" 2
     assert_contains "$(cat err)" "not top"
