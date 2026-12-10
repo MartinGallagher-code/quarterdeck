@@ -3,7 +3,10 @@
 """Designed experiments on a fleet: doe designs and analyses, qd measures.
 
     qd doe init fio --set filename=FILE      a starting config: fio's screen
+    qd doe init --list                       every starting experiment
+    qd doe init tcp --set peer=HOST          TCP's sysctls, by iperf3
     qd doe init NAME --from 'CMD {x}' --vary x=1..16   any command's
+    qd doe init NAME --from-doe TEMPLATE --from 'CMD {x}'  doe's template's
     qd doe plan CONFIG.json                  the design doe makes of it
     qd doe check CONFIG.json -s hosts.txt    is each host ready to run it
     qd doe run CONFIG.json -s hosts.txt -- 'iperf3 -c peer -P {streams}'
@@ -48,7 +51,14 @@ needs (qd doe run's --timeout is at least that), and a `column` on each response
 the filed run it is read from.  doe's `fixed_factors` -- what the design
 holds still -- are put into the command by {name} like the factors.
 `qd doe init fio` writes such a config: QD-067's Plackett-Burman screen of
-fio's parameters on one drive of one host.
+fio's parameters on one drive of one host.  QD-082 added more starting
+experiments -- fio-latency, tcp, nic, cpu and memory, the last four on the
+host's own settings (below) -- and `qd doe init --list` says what each
+tunes and needs.  A value only the user knows (the peer, the NIC, the
+file) is a fixed factor left as <...>, which run and check refuse until
+it is given (--set).  `--from-doe TEMPLATE` takes one of doe's own
+templates' factors, levels and responses, with a real command in place
+of the simulation it runs.
 
 `qd doe next` (QD-069) takes a screen's ranked effects for one response
 and writes a follow-up config: the big numeric factors varied, the rest
@@ -242,6 +252,46 @@ def substitute(template, levels, fixed=()):
 def unused(template, levels):
     named = set(FACTOR_RE.findall(template))
     return [k for k, _ in levels if k not in named]
+
+
+# A fixed factor whose value is <...> is one only the user knows -- the
+# peer, the NIC, the file -- left for them by a starting experiment
+# (QD-082): qd doe run and check refuse to start while it is unset.
+UNSET_RE = re.compile(r"^<[^<>]*>$")
+
+
+def unset_fixed(cfg):
+    """[(name, its <text>)]: the fixed factors still to be given."""
+    return [(k, v) for k, v in fixed_of(cfg) if UNSET_RE.match(v.strip())]
+
+
+def names_used(cfg, template):
+    """The {name}s the command and the host settings' get and set commands
+    use, and the fixed factors that are host settings themselves."""
+    texts = [template]
+    for f in cfg.get("factors") or []:
+        if isinstance(f, dict):
+            texts += [str(f.get("qd_get") or ""), str(f.get("qd_set") or "")]
+    meta = cfg.get("metadata") or {}
+    specs = meta.get("qd_settings") if isinstance(meta, dict) else None
+    used = set()
+    if isinstance(specs, dict):
+        for n, spec in specs.items():
+            used.add(n)
+            if isinstance(spec, dict):
+                texts += [str(spec.get("qd_get") or ""),
+                          str(spec.get("qd_set") or "")]
+    for t in texts:
+        used.update(FACTOR_RE.findall(t))
+    return used
+
+
+def fill_fixed(text, fixed):
+    """A host setting's command with each {name} of a fixed factor
+    replaced by its value ({iface} in an ethtool's, QD-082); {value}, and
+    any other {...} -- an awk program's, say -- left as they are."""
+    d = dict((k, v) for k, v in fixed if k != "value")
+    return FACTOR_RE.sub(lambda m: d.get(m.group(1), m.group(0)), text)
 
 
 def file_design(st, prov, name, command, seed, blocks_by, cfg, matrix):
@@ -1095,22 +1145,513 @@ FIO_DRIVES_SCREEN["metadata"].update({
 del FIO_DRIVES_SCREEN["fixed_factors"]["filename"]
 FIO_DRIVES_SCREEN["settings"]["block_count"] = 1
 
-EXAMPLES = {"fio": ("fio-screen.json", FIO_SCREEN),
-            "fio-drives": ("fio-drives-screen.json", FIO_DRIVES_SCREEN)}
+# QD-082: fio's screen aimed at latency rather than IOPS -- the low queue
+# depths latency-bound work runs at, every point through O_DIRECT and
+# random, and the responses the p99 and p99.9 completion latencies.
+FIO_LATENCY_COMMAND = (
+    "fio --name=qd-latency --filename={filename} --size={size} --time_based "
+    "--runtime={runtime} --ramp_time={ramp_time} --group_reporting "
+    "--output-format=json --rw=randrw --rwmixread={rwmixread} --bs={bs}k "
+    "--iodepth={iodepth} --numjobs={numjobs} --ioengine={ioengine} "
+    "--direct=1")
+
+FIO_LATENCY_SCREEN = {
+    "metadata": {
+        "name": "fio-latency-screen",
+        "description": "Plackett-Burman screen of fio's parameters for "
+                       "latency on one drive of one host (QD-082): which of "
+                       "them move the p99 and p99.9 completion latency at "
+                       "the low queue depths latency-bound work (a database, "
+                       "a log) runs at. Random I/O, mixed, through O_DIRECT, "
+                       "so the drive is measured and not the page cache. "
+                       "Run twice (block_count 2) for doe's measure of "
+                       "noise, as the fio screen is.",
+        "qd_command": FIO_LATENCY_COMMAND,
+        "qd_timeout": 180,
+        "qd_needs": ["fio"],
+        "qd_changes": "nothing on the host: fio writes the file you name, "
+                      "and nothing else",
+        "qd_note": "fixed_factors.filename is the file fio writes: a file "
+                   "on the drive under test (qd doe init fio-latency --set "
+                   "filename=/mnt/nvme1/qd-fio.dat names it); qd doe run "
+                   "refuses to start until it is named. A /dev path writes "
+                   "the raw device and destroys what is on it: qd doe run "
+                   "refuses it without --yes.",
+    },
+    "factors": [
+        {"name": "bs", "label": "block size",
+         "levels": ["4", "16"], "type": "continuous", "dtype": "int",
+         "unit": "KiB",
+         "description": "Block size: 4k is the page a database or a "
+                        "filesystem's metadata asks for, 16k a database's "
+                        "larger page. A bigger I/O takes longer to move, so "
+                        "it shows how much of the latency is transfer."},
+        {"name": "iodepth", "label": "I/Os in flight per job",
+         "levels": ["1", "8"], "type": "continuous", "dtype": "int",
+         "description": "I/Os each job keeps in flight: 1 is one at a time, "
+                        "the drive's own service time; 8 queues a little, as "
+                        "a busy service does. Kept low on purpose: deep "
+                        "queues are the IOPS screen's business, and every "
+                        "I/O queued adds to the next one's wait."},
+        {"name": "numjobs", "label": "jobs submitting at once",
+         "levels": ["1", "4"], "type": "continuous", "dtype": "int",
+         "description": "Jobs (processes) submitting at once: contention "
+                        "for the drive and for the host's submission path, "
+                        "which is where tail latency often comes from."},
+        {"name": "rwmixread", "label": "share of reads",
+         "levels": ["50", "90"], "type": "continuous", "dtype": "int",
+         "unit": "% reads", "qd_min": 1, "qd_max": 99,
+         "description": "Share of reads: 90 is a read-mostly service, 50 an "
+                        "even mix. Writes in the mix stall reads behind "
+                        "them (garbage collection on an SSD), the effect a "
+                        "latency screen most needs to see. Kept off 0 and "
+                        "100 so both directions are measured at every "
+                        "point."},
+        {"name": "ioengine", "label": "how fio submits I/O",
+         "levels": ["libaio", "io_uring"], "type": "categorical",
+         "description": "How fio submits I/O: libaio, the long-standing "
+                        "asynchronous interface, or io_uring, with less "
+                        "work per I/O in the kernel. io_uring needs Linux "
+                        "5.1+ and a fio built with it (fio --enghelp lists "
+                        "it)."},
+    ],
+    "fixed_factors": {
+        "filename": "<a file on the drive under test>",
+        "size": "8G",
+        "runtime": "60",
+        "ramp_time": "10",
+    },
+    "responses": [
+        {"name": "read_lat_p99",
+         "column": "jobs.0.read.clat_ns.percentile.99.000000",
+         "optimize": "minimize", "unit": "ns",
+         "description": "The read completion time 99 reads in 100 beat "
+                        "(fio's clat, from submission to completion), "
+                        "over every job: the tail a user waiting on a "
+                        "read sees."},
+        {"name": "read_lat_p999",
+         "column": "jobs.0.read.clat_ns.percentile.99.900000",
+         "optimize": "minimize", "unit": "ns",
+         "description": "The same at 999 in 1000: the rarer stalls (a "
+                        "flush, garbage collection) p99 can hide."},
+        {"name": "write_lat_p99",
+         "column": "jobs.0.write.clat_ns.percentile.99.000000",
+         "optimize": "minimize", "unit": "ns",
+         "description": "The write completion time 99 writes in 100 beat."},
+        {"name": "write_lat_p999",
+         "column": "jobs.0.write.clat_ns.percentile.99.900000",
+         "optimize": "minimize", "unit": "ns",
+         "description": "The write completion time 999 writes in 1000 "
+                        "beat."},
+        {"name": "read_iops", "column": "jobs.0.read.iops",
+         "optimize": "maximize", "unit": "IO/s",
+         "description": "Reads a second, beside the latencies: a setting "
+                        "that buys a shorter tail with much less work "
+                        "done shows here."},
+        {"name": "write_iops", "column": "jobs.0.write.iops",
+         "optimize": "maximize", "unit": "IO/s",
+         "description": "Writes a second, for the same reason."},
+    ],
+    "settings": {"operation": "plackett_burman", "block_count": 2},
+}
 
 
-def init(kind, path=None, sets=()):
+def _unless(get, put):
+    """A set command that leaves the setting alone when it is the value
+    already: some ethtools refuse a change that changes nothing, and a NIC
+    resized resets its link."""
+    return '[ "$(%s)" = {value} ] || %s' % (get, put)
+
+
+# QD-082: TCP on the host sending (iperf3 -c sends to its peer), the
+# settings a sender's throughput depends on.  The two sysctl ceilings on
+# a buffer a program asks for itself (net.core.rmem_max, wmem_max) are left
+# out: iperf3 asks for none without -w, and the kernel's autotuning is
+# capped by tcp_wmem's maximum instead, which is a factor.
+IPERF_PEER = "<a host running iperf3 -s>"
+TCP_WMEM_GET = "sysctl -n net.ipv4.tcp_wmem | awk '{print $3}'"
+TCP_WMEM_SET = ('sysctl -w "net.ipv4.tcp_wmem=$(sysctl -n net.ipv4.tcp_wmem '
+                '| awk \'{print $1, $2}\') {value}"')
+IPERF_RESPONSES = [
+    {"name": "throughput", "column": "end.sum_received.bits_per_second",
+     "optimize": "maximize", "unit": "bit/s",
+     "description": "What the receiver got, over the whole test less the "
+                    "omitted start: iperf3 -J's end.sum_received."},
+    {"name": "retransmits", "column": "end.sum_sent.retransmits",
+     "optimize": "minimize",
+     "description": "Segments the sender sent again: loss, or a queue "
+                    "somewhere overflowing."},
+]
+
+TCP_SCREEN = {
+    "metadata": {
+        "name": "tcp-screen",
+        "description": "Full factorial of the TCP settings a sending host's "
+                       "throughput depends on (QD-082): congestion control, "
+                       "the most the kernel lets a send buffer grow to, and "
+                       "parallel streams, measured by iperf3 -c to a peer. "
+                       "Three factors at two levels each, every combination "
+                       "(8), run twice (block_count 2) for doe's measure of "
+                       "noise.",
+        "qd_command": "iperf3 -c {peer} -J -t {seconds} -O {omit} "
+                      "-P {streams}",
+        "qd_needs": ["iperf3", "sysctl", "awk"],
+        "qd_changes": "two sysctls, net.ipv4.tcp_congestion_control and "
+                      "net.ipv4.tcp_wmem, for every connection on the host "
+                      "while it runs; qd doe run puts them back",
+        "qd_note": "fixed_factors.peer is the host iperf3 sends to (qd doe "
+                   "init tcp --set peer=HOST names it); qd doe run refuses "
+                   "to start until it is named. Start the server there "
+                   "first: iperf3 -s -D. It serves one test at a time, so "
+                   "with more than one host run them in turn (-j 1). "
+                   "Setting a sysctl needs root: run with --sudo, or log in "
+                   "as root. bbr needs the tcp_bbr module (modprobe "
+                   "tcp_bbr); a host where it does not take measures none "
+                   "of its points, and the run says so.",
+    },
+    "factors": [
+        {"name": "congestion", "label": "TCP congestion control",
+         "levels": ["cubic", "bbr"], "type": "categorical",
+         "qd_setting": "sysctl:net.ipv4.tcp_congestion_control",
+         "description": "The host's TCP congestion control "
+                        "(net.ipv4.tcp_congestion_control), which the sender "
+                        "runs: cubic, Linux's default, backs off on loss; "
+                        "bbr paces to the bandwidth and round trip it "
+                        "measures, and suffers less from shallow buffers or "
+                        "a little loss. The host lists what it can use in "
+                        "net.ipv4.tcp_available_congestion_control."},
+        {"name": "send_buffer", "label": "most a send buffer grows to",
+         "levels": ["4194304", "67108864"], "type": "continuous",
+         "dtype": "int", "unit": "bytes",
+         "qd_get": TCP_WMEM_GET, "qd_set": TCP_WMEM_SET,
+         "description": "The third value of net.ipv4.tcp_wmem: the most the "
+                        "kernel's autotuning lets a socket's send buffer "
+                        "grow to. 4 MiB is Linux's default, 64 MiB what "
+                        "fast or long paths are tuned to. A send buffer "
+                        "under the path's bandwidth x round trip caps a "
+                        "stream's throughput. The other two values are left "
+                        "as the host has them."},
+        {"name": "streams", "label": "parallel streams",
+         "levels": ["1", "8"], "type": "continuous", "dtype": "int",
+         "description": "Connections at once (iperf3 -P): one stream is "
+                        "bound by one window and one CPU, eight show what "
+                        "the link carries when the work is spread."},
+    ],
+    "fixed_factors": {
+        "peer": IPERF_PEER,
+        "seconds": "10",
+        "omit": "2",
+    },
+    "responses": IPERF_RESPONSES,
+    "settings": {"operation": "full_factorial", "block_count": 2},
+}
+
+# QD-082: the NIC's receive path -- its ring and interrupt coalescing --
+# with the host receiving (iperf3 -R: the peer sends), where they matter.
+# {iface} is filled into the ethtool commands from the fixed factors.
+RX_RING_GET = ("ethtool -g {iface} | awk '/^Current hardware settings/{c=1} "
+               "c && $1==\"RX:\"{print $2; exit}'")
+RX_USECS_GET = "ethtool -c {iface} | awk '$1==\"rx-usecs:\"{print $2; exit}'"
+ADAPTIVE_GET = "ethtool -c {iface} | awk '$1==\"Adaptive\"{print $3; exit}'"
+# a NIC resized resets its link on most drivers: wait (20 s at most) for
+# it to come back before the point measures
+LINK_WAIT = ("for qd_i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 "
+             "20; do case \"$(cat /sys/class/net/{iface}/operstate "
+             "2>/dev/null)\" in up|unknown) break;; esac; sleep 1; done")
+
+NIC_SCREEN = {
+    "metadata": {
+        "name": "nic-screen",
+        "description": "Full factorial of the receive-side NIC settings "
+                       "(QD-082): the receive ring's size, the interrupt "
+                       "coalescing delay, and parallel streams, with the "
+                       "host receiving from a peer (iperf3 -R). Three "
+                       "factors at two levels each, every combination (8), "
+                       "run twice (block_count 2) for doe's measure of "
+                       "noise.",
+        "qd_command": "iperf3 -c {peer} -J -R -t {seconds} -O {omit} "
+                      "-P {streams}",
+        "qd_timeout": 90,
+        "qd_needs": ["iperf3", "ethtool", "awk"],
+        "qd_changes": "the NIC's receive ring and coalescing (ethtool -G "
+                      "and -C), with adaptive-rx off, for all of its "
+                      "traffic while it runs; qd doe run puts them back. A "
+                      "ring resized resets the link on most drivers",
+        "qd_note": "fixed_factors.peer is the host that sends (qd doe init "
+                   "nic --set peer=HOST), running iperf3 -s -D; "
+                   "fixed_factors.iface is the NIC under test as `ip link` "
+                   "names it, the same on every host (--set iface=ens1f0). "
+                   "qd doe run refuses to start until both are named. Use a "
+                   "NIC that does not carry your ssh session: resizing its "
+                   "ring drops the link for a second or more. The ring's "
+                   "levels must be within what `ethtool -g IFACE` lists as "
+                   "its pre-set maximums. Needs root (--sudo). iperf3 -s "
+                   "serves one test at a time: with more than one host, run "
+                   "them in turn (-j 1).",
+        "qd_settings": {
+            "adaptive_rx": {"qd_get": ADAPTIVE_GET,
+                            "qd_set": _unless(
+                                ADAPTIVE_GET,
+                                "ethtool -C {iface} adaptive-rx {value}")},
+        },
+    },
+    "factors": [
+        {"name": "rx_ring", "label": "receive ring entries",
+         "levels": ["512", "4096"], "type": "continuous", "dtype": "int",
+         "unit": "descriptors",
+         "qd_get": RX_RING_GET,
+         "qd_set": _unless(RX_RING_GET,
+                           "{ ethtool -G {iface} rx {value} && %s; }"
+                           % LINK_WAIT),
+         "description": "Descriptors in the NIC's receive ring (ethtool -G "
+                        "rx): packets that arrive while the host is busy "
+                        "wait here, and are dropped when it is full. 512 "
+                        "is a common default, 4096 a common maximum; a "
+                        "bigger ring drops less in a burst but holds more "
+                        "in cache. Resizing resets the link on most NICs, "
+                        "so the set waits for it to come back up."},
+        {"name": "rx_usecs", "label": "interrupt coalescing delay",
+         "levels": ["4", "64"], "type": "continuous", "dtype": "int",
+         "unit": "microseconds",
+         "qd_get": RX_USECS_GET,
+         "qd_set": _unless(RX_USECS_GET,
+                           "ethtool -C {iface} adaptive-rx off rx-usecs "
+                           "{value}"),
+         "description": "How long the NIC waits after a packet before it "
+                        "interrupts the host (ethtool -C rx-usecs): 4 us "
+                        "interrupts almost at once, for low latency and "
+                        "much CPU; 64 us batches packets, for less CPU per "
+                        "byte. Adaptive coalescing is turned off while it "
+                        "runs (adaptive_rx, held), so the value set is the "
+                        "one used."},
+        {"name": "streams", "label": "parallel streams",
+         "levels": ["1", "8"], "type": "continuous", "dtype": "int",
+         "description": "Connections at once (iperf3 -P): with one, one "
+                        "receive queue and one CPU take everything; with "
+                        "eight the NIC spreads them over its queues (RSS)."},
+    ],
+    "fixed_factors": {
+        "peer": IPERF_PEER,
+        "iface": "<the NIC under test, as ip link names it>",
+        "seconds": "10",
+        "omit": "2",
+        "adaptive_rx": "off",
+    },
+    "responses": IPERF_RESPONSES + [
+        {"name": "cpu", "column": "end.cpu_utilization_percent.host_total",
+         "optimize": "minimize", "unit": "%",
+         "description": "The receiving host's CPU while it ran: what "
+                        "coalescing less often saves."},
+    ],
+    "settings": {"operation": "full_factorial", "block_count": 2},
+}
+
+# QD-082: the CPU's frequency policy, measured by sysbench's prime
+# numbers.  The energy-performance preference is left out: under
+# intel_pstate or amd-pstate in active mode the performance governor
+# fixes it, and refuses any other value, so it cannot vary beside the
+# governor.
+CPUFREQ = "/sys/devices/system/cpu"
+GOVERNOR_GET = "cat %s/cpu0/cpufreq/scaling_governor" % CPUFREQ
+GOVERNOR_SET = ("for f in %s/cpu[0-9]*/cpufreq/scaling_governor; do "
+                "echo {value} > \"$f\" || exit 1; done" % CPUFREQ)
+BOOST_GET = ("if [ -e %(d)s/cpufreq/boost ]; then cat %(d)s/cpufreq/boost; "
+             "elif [ -e %(d)s/intel_pstate/no_turbo ]; then "
+             "echo $((1 - $(cat %(d)s/intel_pstate/no_turbo))); "
+             "else echo 'no %(d)s/cpufreq/boost or intel_pstate/no_turbo' "
+             ">&2; exit 1; fi" % {"d": CPUFREQ})
+BOOST_SET = ("if [ -e %(d)s/cpufreq/boost ]; then "
+             "echo {value} > %(d)s/cpufreq/boost; "
+             "else echo $((1 - {value})) > %(d)s/intel_pstate/no_turbo; fi"
+             % {"d": CPUFREQ})
+
+CPU_SCREEN = {
+    "metadata": {
+        "name": "cpu-screen",
+        "description": "Full factorial of the CPU's frequency policy "
+                       "(QD-082): the governor, turbo boost, and threads, "
+                       "measured by sysbench cpu (prime numbers: events per "
+                       "second, and each event's 95th-percentile time). "
+                       "Three factors at two levels each, every combination "
+                       "(8), run twice (block_count 2) for doe's measure of "
+                       "noise.",
+        "qd_command": "sysbench cpu --threads={threads} --time={seconds} "
+                      "--cpu-max-prime={max_prime} run",
+        "qd_needs": ["sysbench"],
+        "qd_changes": "every CPU's cpufreq governor and the turbo switch, "
+                      "in /sys, for everything on the host while it runs; "
+                      "qd doe run puts them back",
+        "qd_note": "Nothing to name: qd doe run -s hosts.txt --sudo (writing "
+                   "/sys needs root). A host without cpufreq (most virtual "
+                   "machines) or without a turbo switch (cpufreq/boost, or "
+                   "intel_pstate/no_turbo) runs none of its points, and the "
+                   "run says why. The governor is read from cpu0 and put "
+                   "back on every CPU.",
+    },
+    "factors": [
+        {"name": "governor", "label": "cpufreq governor",
+         "levels": ["performance", "powersave"], "type": "categorical",
+         "qd_get": GOVERNOR_GET, "qd_set": GOVERNOR_SET,
+         "description": "Every CPU's cpufreq governor: performance holds "
+                        "the frequency high, powersave lets it fall when "
+                        "idle and rise with load (under intel_pstate, as "
+                        "its energy-performance preference says). Both "
+                        "exist under every cpufreq driver."},
+        {"name": "boost", "label": "turbo boost",
+         "levels": ["0", "1"], "type": "categorical",
+         "qd_get": BOOST_GET, "qd_set": BOOST_SET,
+         "description": "Turbo boost off (0) or on (1): cpufreq/boost, or "
+                        "intel_pstate's no_turbo the other way round. On, "
+                        "a few busy cores run above base frequency while "
+                        "power and heat allow; off, the speed is steadier "
+                        "from run to run."},
+        {"name": "threads", "label": "sysbench threads",
+         "levels": ["1", "8"], "type": "continuous", "dtype": "int",
+         "description": "sysbench's threads: one core busy, where boost "
+                        "helps most, or eight, where the package's power "
+                        "limit shares the boost out."},
+    ],
+    "fixed_factors": {
+        "seconds": "10",
+        "max_prime": "20000",
+    },
+    "responses": [
+        {"name": "events_per_second", "column": "events per second",
+         "optimize": "maximize", "unit": "events/s",
+         "description": "sysbench's CPU speed: prime-number events a "
+                        "second, all threads together."},
+        {"name": "latency_p95", "column": "95th percentile",
+         "optimize": "minimize", "unit": "ms",
+         "description": "The 95th percentile of one event's time."},
+    ],
+    "settings": {"operation": "full_factorial", "block_count": 2},
+}
+
+# QD-082: transparent huge pages, measured by sysbench memory moving a
+# fixed amount (--time=0: no time limit), so the time it takes is the
+# response.  sysbench prints its rate inside a line of text, which
+# provost files as a key, not as a number.
+THP = "/sys/kernel/mm/transparent_hugepage"
+# the kernel shows every choice with the one in force in brackets: that
+# one ("always [madvise] never" -> madvise); a line without brackets as
+# it is
+THP_GET = "sed -n '/\\[/!p; s/.*\\[\\(.*\\)\\].*/\\1/p' %s/%%s" % THP
+THP_SET = "echo {value} > %s/%%s" % THP
+
+MEMORY_SCREEN = {
+    "metadata": {
+        "name": "memory-screen",
+        "description": "Plackett-Burman screen of transparent huge pages "
+                       "and how memory is used (QD-082): THP on or off, how "
+                       "hard the kernel works to find huge pages, sequential "
+                       "or random access, and the block each thread works "
+                       "over, measured by the time sysbench memory takes to "
+                       "move a fixed 16 GiB. Run twice (block_count 2) for "
+                       "doe's measure of noise.",
+        "qd_command": "sysbench memory --threads={threads} --time=0 "
+                      "--memory-total-size={total} "
+                      "--memory-block-size={block} "
+                      "--memory-access-mode={access} "
+                      "--memory-oper={oper} run",
+        "qd_timeout": 300,
+        "qd_needs": ["sysbench", "sed"],
+        "qd_changes": "transparent huge pages' enabled and defrag, in /sys, "
+                      "for every process on the host while it runs; qd doe "
+                      "run puts them back",
+        "qd_note": "Nothing to name: qd doe run -s hosts.txt --sudo (writing "
+                   "/sys needs root). Huge pages matter most where memory "
+                   "is touched at random over more than the TLB covers, "
+                   "which is why access and block are factors. A process "
+                   "already running keeps the pages it has.",
+    },
+    "factors": [
+        {"name": "thp", "label": "transparent huge pages",
+         "levels": ["always", "never"], "type": "categorical",
+         "qd_get": THP_GET % "enabled", "qd_set": THP_SET % "enabled",
+         "description": "Transparent huge pages (%s/enabled): always backs "
+                        "large anonymous memory with 2 MiB pages, so one TLB "
+                        "entry covers 512 times as much; never uses 4 KiB "
+                        "pages only. madvise, the usual default, acts as "
+                        "never for sysbench, which does not ask." % THP},
+        {"name": "defrag", "label": "huge page defragmentation",
+         "levels": ["madvise", "always"], "type": "categorical",
+         "qd_get": THP_GET % "defrag", "qd_set": THP_SET % "defrag",
+         "description": "How hard a fault tries for a huge page "
+                        "(%s/defrag): always stalls to compact memory "
+                        "until one is free, madvise only for memory that "
+                        "asked. Matters only where thp is always, and most "
+                        "on a host whose memory is fragmented." % THP},
+        {"name": "access", "label": "access pattern",
+         "levels": ["seq", "rnd"], "type": "categorical",
+         "description": "sysbench's access mode: sequential, which the "
+                        "prefetchers hide, or random, which misses the TLB "
+                        "and is where huge pages help."},
+        {"name": "block", "label": "block each thread works over",
+         "levels": ["4M", "1G"], "type": "categorical",
+         "description": "The block each thread reads and writes over "
+                        "(--memory-block-size): 4 MiB fits in a large cache "
+                        "and in a few huge pages, 1 GiB in neither."},
+    ],
+    "fixed_factors": {
+        "threads": "1",
+        "total": "16G",
+        "oper": "write",
+    },
+    "responses": [
+        {"name": "total_time", "column": "total time",
+         "optimize": "minimize", "unit": "s",
+         "description": "The time sysbench took to move the fixed total: "
+                        "lower is faster memory."},
+    ],
+    "settings": {"operation": "plackett_burman", "block_count": 2},
+}
+
+# qd doe init NAME: the starting experiments, in --list's order -- the
+# file each writes, its config, what it tunes and what it needs
+STARTERS = (
+    ("fio", "fio-screen.json", FIO_SCREEN,
+     "fio's parameters on one drive of one host: IOPS, bandwidth, latency",
+     "fio; a file on the drive (--set filename=FILE)"),
+    ("fio-drives", "fio-drives-screen.json", FIO_DRIVES_SCREEN,
+     "the same screen on every drive of every host, per drive model",
+     "fio; each host's drives= on its host line"),
+    ("fio-latency", "fio-latency-screen.json", FIO_LATENCY_SCREEN,
+     "fio's parameters for p99 and p99.9 latency at low queue depths",
+     "fio; a file on the drive (--set filename=FILE)"),
+    ("tcp", "tcp-screen.json", TCP_SCREEN,
+     "TCP sending: congestion control, send buffer, streams (sysctls)",
+     "iperf3; a peer running iperf3 -s (--set peer=HOST); root"),
+    ("nic", "nic-screen.json", NIC_SCREEN,
+     "the NIC receiving: ring size, interrupt coalescing (ethtool)",
+     "iperf3, ethtool; a peer (--set peer=HOST), the NIC (--set "
+     "iface=NAME); root"),
+    ("cpu", "cpu-screen.json", CPU_SCREEN,
+     "the CPU's frequency: governor, turbo boost, threads (sysbench cpu)",
+     "sysbench; cpufreq in /sys; root"),
+    ("memory", "memory-screen.json", MEMORY_SCREEN,
+     "transparent huge pages and defrag (sysbench memory)",
+     "sysbench; root"),
+)
+for _kind, _, _cfg, _, _ in STARTERS:
+    _cfg["metadata"].setdefault("qd_starter", _kind)
+EXAMPLES = dict((k, (path, cfg)) for k, path, cfg, _, _ in STARTERS)
+
+
+def init(kind, path=None, sets=(), force=False):
     """Write the starting config `kind` (EXAMPLES) to path (its own name in
     this directory by default); returns (path, config).  sets, [(name,
     value)] from --set (QD-079), holds those fixed factors at those values
     in what is written, so the config needs no editing by hand: the file
-    on the drive under test, a smaller size."""
+    on the drive under test, a smaller size.  force: write over a file
+    there already."""
     if kind not in EXAMPLES:
-        die("no starting config %r: %s" % (kind, ", ".join(sorted(EXAMPLES))))
+        die("no starting config %r: %s (qd doe init --list says what "
+            "each tunes)" % (kind, ", ".join(k for k, _, _, _, _ in STARTERS)))
     default, cfg = EXAMPLES[kind]
     path = path or default
-    if os.path.exists(path):
-        die("%s is there already: move it, or edit it" % path)
+    if os.path.exists(path) and not force:
+        die("%s is there already: move it, edit it, or --force to write "
+            "over it" % path)
     cfg = json.loads(json.dumps(cfg))
     fixed = cfg.get("fixed_factors") or {}
     varied = [f.get("name") for f in cfg.get("factors") or []]
@@ -1124,9 +1665,34 @@ def init(kind, path=None, sets=()):
                 % (name, kind, name, ", ".join(sorted(fixed)) or "none",
                    "; its drives' files are each host's drives= (the "
                    "config's qd_note)" if name == "filename" else ""))
+        if UNSET_RE.match(value):
+            die("--set %s=%s: give the value itself, not <...>" % (
+                name, value))
         fixed[name] = value
     write_text(path, json.dumps(cfg, indent=2) + "\n")
     return path, cfg
+
+
+def unset_words(cfg, path, left=None):
+    """What to say of a config's fixed factors still to be given (left, by
+    default every one): ([(name, <text>)], the --set that writes them, or
+    the file to edit)."""
+    left = unset_fixed(cfg) if left is None else left
+    kind = (cfg.get("metadata") or {}).get("qd_starter")
+    if kind not in EXAMPLES or (path is not None and os.path.abspath(path)
+                                != os.path.abspath(EXAMPLES[kind][0])):
+        # init writes its own file here: a config kept anywhere else (or
+        # under another name) is edited where it is
+        return left, "edit fixed_factors in %s" % path
+    # a value given already is given again, or --force would write the
+    # starter's placeholder back over it
+    own = dict(fixed_of(EXAMPLES[kind][1]))
+    unset = set(k for k, _ in left)
+    kept = [(k, v) for k, v in fixed_of(cfg)
+            if k not in unset and own.get(k) != v]
+    return left, "qd doe init %s %s --force" % (kind, " ".join(
+        ["--set %s=VALUE" % k for k, _ in left] +
+        ["--set %s" % shlex.quote("%s=%s" % (k, v)) for k, v in kept]))
 
 
 # ---------------------------------------------------------------------------
@@ -1470,6 +2036,272 @@ def from_config(name, template, factors, fixed, goal, budget, sug,
 
 
 # ---------------------------------------------------------------------------
+# doe's own templates: `qd doe init NAME --from-doe TEMPLATE --from CMD`
+# (QD-082)
+# ---------------------------------------------------------------------------
+#
+# design_of_experiments ships use-case templates (`doe init --list`), each
+# a config whose factors, levels and responses are sensible but whose
+# points run a simulation (its settings.test_script, sim.sh).  qd takes
+# the factors, levels, descriptions and responses, and the command given
+# in place of the simulation.
+
+# doe's templates about hosts, networks, storage and the software on them:
+# what `qd doe init --list` shows (doe keeps no categories of its own, so
+# this is qd's choice; --from-doe takes any of doe's)
+SYSTEMS_TEMPLATES = (
+    "tcp_congestion_control", "network_buffer_sizing", "infiniband_network",
+    "interconnect_topology_routing", "vpn_tunnel_mtu",
+    "http2_stream_multiplexing", "tls_handshake_optimization",
+    "dns_resolver_caching", "load_balancer_algorithm",
+    "numa_memory_placement", "cpu_cross_numa_bandwidth", "cache_blocking",
+    "prefetch_strategy", "compiler_flags", "parallel_io_tuning",
+    "mpi_collective_tuning", "gpu_kernel_optimization", "gpu_comm_overlap",
+    "distributed_training", "job_scheduler_packing",
+    "container_resource_limits", "database_performance_tuning",
+    "database_connection_pooling", "message_queue_consumer",
+    "mqtt_broker_tuning", "encryption_pipeline",
+)
+# a template's settings that are about doe running the simulation itself
+TEMPLATE_DROPS = ("test_script", "out_directory", "processed_directory")
+TEMPLATE_RE = re.compile(r"^(\S+)\s+(\S.*?)\s+(\d+)\s+(\S.*)$")
+
+
+def doe_templates():
+    """doe's templates as `doe init --list` lists them: [(name, design,
+    factors, title)]; None where doe is not installed."""
+    if not tools.find_tool("doe"):
+        return None
+    rc, text = run_doe(["init", "--list"])
+    out = []
+    for ln in text.splitlines():
+        m = TEMPLATE_RE.match(ln.strip())
+        if m:
+            out.append((m.group(1), m.group(2).strip(), int(m.group(3)),
+                        m.group(4).strip()))
+    if rc != 0 or not out:
+        die("doe init --list listed no templates (exit %d):\n%s"
+            % (rc, text.strip()[-1500:]))
+    return out
+
+
+def doe_template(name):
+    """(the config, its title) of doe's template NAME, as `doe init
+    --template` writes it, into a directory that is gone afterwards.  A
+    name doe does not have is refused, with the ones it may have meant."""
+    import difflib
+    got = doe_templates()
+    if got is None:
+        die("--from-doe reads design_of_experiments' templates, and doe is "
+            "not installed here: pip install doehelper (it needs Python "
+            "3.10+)")
+    names = [t[0] for t in got]
+    if name not in names:
+        near = difflib.get_close_matches(name, names, 3, 0.6) or \
+            [n for n in names if name in n][:5]
+        die("doe has no template %r%s: qd doe init --list shows its systems "
+            "ones, doe init --list every one" % (
+                name, (" (%s?)" % ", ".join(near)) if near else ""))
+    work = tempfile.mkdtemp(prefix="qd-doe-template-")
+    try:
+        rc, text = run_doe(["init", "--template", name, "--output-dir",
+                            work])
+        path = os.path.join(work, name, "config.json")
+        if not os.path.isfile(path):
+            die("doe init --template %s wrote no config.json (exit %d):\n%s"
+                % (name, rc, text.strip()[-1500:]))
+        try:
+            cfg = json.loads(read_text(path))
+        except ValueError as exc:
+            die("doe's template %s is not a config qd can read: %s"
+                % (name, exc))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("factors"), list):
+        die("doe's template %s has no factors" % name)
+    return cfg, dict((t[0], t[3]) for t in got)[name]
+
+
+def template_factor(f):
+    """One of a template's factors, as qd keeps it: its name, levels (as
+    text), type, and the words that explain it."""
+    out = {"name": str(f.get("name", "")),
+           "levels": [str(v) for v in f.get("levels") or []],
+           "type": f.get("type") or "continuous"}
+    for k in ("label", "unit", "dtype", "description"):
+        if f.get(k) not in (None, ""):
+            out[k] = f[k]
+    return out
+
+
+def from_template(name, template, title, tcfg, command, varies, fixes,
+                  directions):
+    """The qd config `--from-doe TEMPLATE --from COMMAND` writes -> (config,
+    dropped [(name, value, why)], unmatched [response names with no column
+    yet]).  The template's factors, levels, descriptions, responses and
+    design settings, the command in place of its simulation (test_script
+    and the runner dropped).  --vary NAME=... gives a factor of the
+    template other levels, or adds one (sysctl:KEY a host setting, as with
+    --from); --fix NAME=VALUE holds one of its factors out of the design,
+    or holds something else.  directions [(maximize|minimize, item)]: RESP=COL
+    gives the template's response RESP its column, COL alone adds a
+    response.  A factor the command does not use is refused; a value held
+    that it does not use is left out, and said."""
+    tf = [template_factor(f) for f in tcfg.get("factors") or []
+          if isinstance(f, dict) and f.get("name")]
+    tfix = tcfg.get("fixed_factors") or {}
+    tfix = dict((str(k), str(v)) for k, v in tfix.items()) \
+        if isinstance(tfix, dict) else {}
+    own = set(f["name"] for f in tf)
+    factors = list(tf)
+    fixed = dict(tfix)
+    held, given = {}, {}
+    for item in varies or ():
+        key, item = setting_item("--vary", item)
+        f = vary_factor(item)
+        if f["name"] in given:
+            die("--vary %s: %s is given twice" % (f["name"], f["name"]))
+        given[f["name"]] = "--vary"
+        if key:
+            f["qd_setting"] = SYSCTL + key
+            f["description"] = "The host's sysctl %s (--vary sysctl:%s)." % (
+                key, item)
+        old = [x for x in factors if x["name"] == f["name"]]
+        if old and not key:
+            o = old[0]
+            o["description"] = (o.get("description", "").rstrip(".") +
+                                ". Levels from --vary %s; %s's were %s."
+                                % (item, template, " / ".join(o["levels"]))
+                                ).lstrip(". ")
+            o["levels"], o["type"] = f["levels"], f["type"]
+            o.pop("dtype", None)
+            if "dtype" in f:
+                o["dtype"] = f["dtype"]
+        elif old:
+            die("--vary sysctl:%s: %s is one of %s's factors already; name "
+                "the setting's factor another way" % (item, f["name"],
+                                                      template))
+        else:
+            factors.append(f)
+    left_out = set()
+    for item in fixes or ():
+        key, item = setting_item("--fix", item)
+        n, v = _pair("--fix", item, "VALUE")
+        if n in given:
+            die("--fix %s: %s is given twice (%s)" % (n, n, given[n]))
+        given[n] = "--fix"
+        if n in own:
+            factors = [f for f in factors if f["name"] != n]
+            left_out.add(n)
+        fixed[n] = v
+        if key:
+            held[n] = {"qd_setting": SYSCTL + key}
+    named = placeholders(command)
+    host = set(f["name"] for f in factors if "qd_setting" in f) | set(held)
+    for f in factors:
+        n = f["name"]
+        if n in OWN_KEYS or n == drivesmod.PLACEHOLDER:
+            die("%s's factor %s has the name of a column every point has "
+                "already: --fix %s=VALUE to hold it, and name it otherwise "
+                "with --vary" % (template, n, n))
+        if n not in named and n not in host:
+            die("the command has no {%s}: %s is one of %s's factors (%s, %s). "
+                "Put {%s} where its value goes, or --fix %s=VALUE to hold "
+                "it out of the design" % (
+                    n, n, template, (f.get("description") or "no "
+                                     "description").rstrip("."),
+                    " / ".join(f["levels"]), n, n))
+    for n in named:
+        if n not in fixed and not any(f["name"] == n for f in factors):
+            die("the command names {%s}, which is none of %s's factors (%s): "
+                "--vary %s=LOW..HIGH to vary it, --fix %s=VALUE to hold it"
+                % (n, template, ", ".join(f["name"] for f in tf) or "none",
+                   n, n))
+    dropped = []
+    for n in sorted(fixed):
+        if n in named or n in held:
+            continue
+        if n in tfix or n in left_out:
+            dropped.append((n, fixed.pop(n), "held, and the command does "
+                            "not use it" if n in left_out else
+                            "%s held it for its simulation, and the "
+                            "command does not use it" % template))
+        else:
+            die("--fix %s: the command has no {%s}%s" % (
+                n, n, (" (it names %s)" % ", ".join(
+                    "{%s}" % x for x in named)) if named else ""))
+    if not factors:
+        die("nothing varies: every one of %s's factors is held (--fix); "
+            "vary one, or --vary another" % template)
+    rs = []
+    for r in tcfg.get("responses") or []:
+        if isinstance(r, dict) and r.get("name"):
+            rs.append(dict((k, r[k]) for k in ("name", "optimize", "unit",
+                                                 "description", "weight")
+                           if k in r))
+    by = dict((r["name"], r) for r in rs)
+    for optimize, item in directions or ():
+        for part in [c.strip() for c in item.split(",") if c.strip()]:
+            rname, eq, col = part.partition("=")
+            rname, col = rname.strip(), col.strip()
+            if eq and rname in by:
+                if not col:
+                    die("--%s %s=: give the column %s is read from" % (
+                        optimize, rname, rname))
+                r = by[rname]
+                r["column"] = col
+                # the template's unit was its simulation's number's; the
+                # column's own is whatever the command prints
+                r.pop("unit", None)
+                if r.get("optimize") not in (None, optimize):
+                    r["description"] = (r.get("description", "").rstrip(".")
+                                        + ". %sd here, where %s %sd it." % (
+                                            optimize.capitalize(), template,
+                                            r["optimize"])).lstrip(". ")
+                r["optimize"] = optimize
+                continue
+            if eq:
+                die("--%s %s: %s has no response %s; its responses are %s "
+                    "(--%s RESPONSE=COLUMN), or --%s COLUMN adds one" % (
+                        optimize, part, template, rname,
+                        ", ".join(by) or "none", optimize, optimize))
+            r = {"name": response_name(part), "column": part,
+                 "optimize": optimize}
+            if r["name"] in by:
+                die("--%s %s: %s has a response %s already: --%s %s=%s "
+                    "gives it this column" % (optimize, part, template,
+                                              r["name"], optimize,
+                                              r["name"], part))
+            by[r["name"]] = r
+            rs.append(r)
+    unmatched = [r["name"] for r in rs if not r.get("column")]
+    meta = tcfg.get("metadata") if isinstance(tcfg.get("metadata"),
+                                              dict) else {}
+    settings = dict((k, v) for k, v in (tcfg.get("settings") or {}).items()
+                    if k not in TEMPLATE_DROPS)
+    settings.setdefault("block_count", 1)
+    out = {
+        "metadata": {
+            "name": name,
+            "description": "%s (doe's template %s, \"%s\", with a real "
+                           "command in place of its simulation: qd doe init "
+                           "--from-doe, QD-082)." % (
+                               (meta.get("description") or title).rstrip("."),
+                               template, title),
+            "qd_command": command,
+            "qd_template": template,
+        },
+        "factors": factors,
+        "fixed_factors": dict(sorted(fixed.items())),
+        "responses": rs,
+        "settings": settings,
+    }
+    if held:
+        out["metadata"]["qd_settings"] = held
+    return out, dropped, unmatched
+
+
+# ---------------------------------------------------------------------------
 # The host's own settings as factors (QD-081)
 # ---------------------------------------------------------------------------
 #
@@ -1601,6 +2433,12 @@ def settings_of(cfg):
                 die("metadata.qd_settings %s: {\"qd_setting\": \"sysctl:KEY\"}"
                     ", or qd_get with qd_set" % name)
             held.append((s, fixed[name]))
+    # {name} of a fixed factor in a get or set command is its value, so
+    # the store keeps the command the host ran (QD-082)
+    fixed = fixed_of(cfg)
+    for s in varied + [s for s, _ in held]:
+        if s.kind == "command":
+            s.get, s.put = fill_fixed(s.get, fixed), fill_fixed(s.put, fixed)
     seen = {}
     for s in varied + [s for s, _ in held]:
         if s.name in seen or s.identity() in seen:

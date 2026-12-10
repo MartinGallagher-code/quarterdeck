@@ -5,6 +5,73 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.56.0 — 2026-12-09
+
+Ready-made experiments beyond fio: `qd doe init --list` names them, each
+written with every factor, level and response explained, and `qd doe
+init --from-doe` starts from one of doe's own templates with a real
+command in place of its simulation (QD-082). Minor: new starters and new
+options.
+
+### Added
+- **`qd doe init --list`** lists the starting experiments, what each
+  tunes and what it needs, then doe's systems templates (factors only:
+  give the command), or how to install doe where it is missing.
+- **Five new starters**, each a config `qd doe plan` and `qd doe run`
+  take, its command, its tools (`metadata.qd_needs`) and the host
+  settings it changes (`metadata.qd_changes`) shown by `qd doe init`:
+  - **`tcp`**: congestion control and the send buffer's ceiling (two
+    sysctls) and iperf3's streams; throughput and retransmits.
+  - **`nic`**: the receive ring and interrupt coalescing (ethtool -G and
+    -C, with adaptive-rx held off) and streams, the host receiving
+    (`iperf3 -R`); throughput, retransmits and the receiver's CPU. Each
+    ring resize waits for the link to come back.
+  - **`cpu`**: the cpufreq governor on every CPU, turbo boost
+    (`cpufreq/boost` or `intel_pstate/no_turbo`) and threads, measured
+    by `sysbench cpu`; events per second and the 95th percentile.
+  - **`memory`**: transparent huge pages' `enabled` and `defrag`,
+    sysbench's access pattern and block, measured by `sysbench memory`
+    over a fixed total; the time it takes.
+  - **`fio-latency`**: block size, queue depth, jobs, read share and
+    engine at low depths, for fio's p99 and p99.9 completion latency.
+- **A value only you know is a placeholder until given:** the peer, the
+  NIC, the file fio writes. `qd doe init` and `qd doe plan` say what is
+  still to give, and `qd doe run` and `qd doe check` refuse to start
+  until it is, naming the `qd doe init KIND --set NAME=VALUE --force`
+  that gives it (with any value given before). `--set` will not take a
+  placeholder.
+- **`qd doe init NAME --from-doe TEMPLATE --from COMMAND`** takes a doe
+  template's factors, levels, descriptions, design and responses, and
+  drops its `test_script`, output directories, runner and the values it
+  held for its simulation. `--fix` holds a factor out, `--vary` changes
+  or adds one, `--maximize RESPONSE=COLUMN` points a template response
+  at a column, and it says which responses still need one. Without
+  `--from` it shows the template and the command line to give it.
+- **`qd doe check` checks every tool a config needs** (its
+  `metadata.qd_needs`, which each starter lists), beside the command's
+  own program: a host without ethtool fails the nic starter's check,
+  named, before anything is set.
+- `docs/larger-jobs.md`: *Ready-made experiments*, a worked example of
+  each starter and of `--from-doe`.
+
+### Changed
+- `qd doe init KIND --force` writes over the starter's config already
+  there, as `--from` did; without it, the refusal now says so.
+- A held setting's or a factor's `qd_get` and `qd_set` can name a fixed
+  factor (`{iface}`): it is filled in before they run.
+
+### Tests
+- `tests/test_doe_starters.sh` (in TIMES): `--list`, every starter
+  explained and planned, the refusal of a value still to give, `qd doe
+  check` naming a missing tool, `tcp`,
+  `nic`, `cpu`, `memory` and `fio-latency` run on the fake hosts with
+  stand-in iperf3, ethtool, sysctl and sysbench that read the host's
+  settings (a point measured at the wrong one shows in the analysis),
+  `--from-doe` with the stand-in doe and the real one where installed,
+  every response's column found in real captures (provost's corpus, and
+  iperf3 3.16, sysbench 1.0.20 and fio 3.36 run on loopback, now in
+  `tests/corpus/`), and a mutation that misnames a column and fails.
+
 ## 0.55.0 — 2026-12-09
 
 A designed experiment on a host's own settings: `qd doe run` reads each

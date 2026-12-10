@@ -750,7 +750,8 @@ in_allocation() {
 # effects for every response in the config -- the files, headings and
 # --csv tables the real one has (it needs Python 3.10 and numpy).  Each
 # value it was given is logged to $FAKE_BIN/doe-values, so a case can see
-# what was analysed (and that a blank was not handed over as 0).
+# what was analysed (and that a blank was not handed over as 0).  init
+# --list and --template give three of doe's templates (QD-082).
 stand_in_doe() {
     cat > "$FAKE_BIN/doe" <<'EOF'
 #!/usr/bin/env python3
@@ -875,6 +876,64 @@ def stationary(q):
                 inside=all(abs(v) <= 1 + 1e-9 for v in xs))
 def natural(q, f, c):
     return "%.6g" % (q["codes"][f][0] + c * q["codes"][f][1])
+# doe init --list and --template NAME --output-dir DIR (QD-082): three of
+# doe's templates as its use_cases hold them -- two about systems, one not
+TEMPLATES = [
+    ("tcp_congestion_control", {
+        "metadata": {"name": "TCP Congestion Control",
+                     "description": "Full factorial of congestion algorithm, initial window, buffer sizes, and ECN for throughput and fairness"},
+        "factors": [
+            {"name": "congestion_algo", "levels": ["cubic", "bbr"], "type": "categorical", "unit": "", "description": "TCP congestion control algorithm"},
+            {"name": "init_cwnd", "levels": ["10", "40"], "type": "continuous", "unit": "segments", "description": "Initial congestion window"},
+            {"name": "rmem_max_kb", "levels": ["256", "4096"], "type": "continuous", "unit": "KB", "description": "Maximum receive buffer"},
+            {"name": "ecn", "levels": ["off", "on"], "type": "categorical", "unit": "", "description": "Explicit Congestion Notification"}],
+        "fixed_factors": {"mtu": "1500", "link_speed": "10Gbps"},
+        "responses": [
+            {"name": "throughput_gbps", "optimize": "maximize", "unit": "Gbps", "description": "Sustained TCP throughput", "weight": 1.5},
+            {"name": "retransmit_pct", "optimize": "minimize", "unit": "%", "description": "Retransmission rate", "weight": 1.0}],
+        "runner": {"arg_style": "double-dash"},
+        "settings": {"block_count": 1, "test_script": "./sim.sh", "operation": "full_factorial", "processed_directory": "./results/analysis", "out_directory": "./results"}}),
+    ("coffee_brewing", {
+        "metadata": {"name": "Coffee Brewing", "description": "Grind and water for a cup"},
+        "factors": [
+            {"name": "grind", "levels": ["fine", "coarse"], "type": "categorical", "description": "Grind size"},
+            {"name": "water_c", "levels": ["88", "96"], "type": "continuous", "description": "Water temperature"}],
+        "fixed_factors": {},
+        "responses": [{"name": "taste", "optimize": "maximize", "description": "Taste score"}],
+        "settings": {"block_count": 1, "test_script": "./sim.sh", "operation": "full_factorial"}}),
+    ("network_buffer_sizing", {
+        "metadata": {"name": "Network Buffer Sizing", "description": "Latin hypercube over socket buffers"},
+        "factors": [
+            {"name": "rmem_kb", "levels": ["128", "16384"], "type": "continuous", "description": "Receive buffer"},
+            {"name": "wmem_kb", "levels": ["128", "16384"], "type": "continuous", "description": "Send buffer"}],
+        "fixed_factors": {"link": "25G"},
+        "responses": [{"name": "throughput_gbps", "optimize": "maximize", "unit": "Gbps"}],
+        "settings": {"block_count": 1, "test_script": "./sim.sh", "operation": "full_factorial"}}),
+]
+if a[0] == "init":
+    if "--list" in a:
+        print("Available templates (%d):\n" % len(TEMPLATES))
+        print("%-35s %-22s %7s %s" % ("Template", "Design", "Factors", "Name"))
+        print("-" * 100)
+        for n, c in TEMPLATES:
+            print("%-35s %-22s %7d   %s" % (
+                n, c["settings"]["operation"].replace("_", " "),
+                len(c["factors"]), c["metadata"]["name"]))
+        print("\nUsage: doe init --template <name>")
+        print("Example: doe init --template reactor_optimization")
+        sys.exit(0)
+    t = dict(TEMPLATES).get(opt("--template"))
+    if t is None:
+        print("Unknown template '%s'. Run 'doe init --list' to see available templates." % opt("--template"))
+        sys.exit(0)
+    d = os.path.join(opt("--output-dir") or ".", opt("--template"))
+    os.makedirs(d)
+    with open(os.path.join(d, "config.json"), "w") as f:
+        json.dump(t, f, indent=4)
+    with open(os.path.join(d, "sim.sh"), "w") as f:
+        f.write("#!/bin/sh\n")
+    print("Created %s" % d)
+    sys.exit(0)
 if a[0] == "suggest" and opt("--goal") in (None, "screening"):
     # doe's screening rule (doe/suggest.py), in doe's words (QD-080)
     k, budget = int(opt("--factors")), int(opt("--budget"))

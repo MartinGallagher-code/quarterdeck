@@ -13,6 +13,8 @@ reports facts in `QDCHECK|key|value` lines; qd judges them here, so what
 counts as ready is Python, and tested.  On the host it runs:
 
   command -v and --version      the command's program (fio, for fio)
+  command -v                    every other tool the config needs
+                                (metadata.qd_needs: ethtool, sysbench)
   df -PkT on the file's dir     the filesystem, and its free space
   a 4 KiB scratch file          beside the test file (noclobber), with
                                 dd oflag=direct when direct=1 is a level,
@@ -57,7 +59,8 @@ FIX = {
     "check": "the check stopped part way on the host: run it again, and "
              "with --timeout longer if the host is slow to answer",
     "program": "install it on the host, on the PATH a non-interactive "
-               "ssh session has (fio: apt install fio, dnf install fio)",
+               "ssh session has (apt install or dnf install it: fio, "
+               "iperf3, sysbench and ethtool go by their own names)",
     "file": "fio's --filename is a file: name one, not a directory",
     "directory": "create it on the drive under test, or point "
                  "fixed_factors.filename (each host's drives=) at a file "
@@ -91,6 +94,7 @@ class Plan(object):
 
     def __init__(self):
         self.prog = ""
+        self.needs = []         # the other tools it needs (qd_needs)
         self.fio = False        # a plain fio command: fio's checks apply
         self.file = ""          # --filename ({drive} on drives)
         self.files = []         # every file the points name
@@ -168,14 +172,22 @@ def fio_seconds(text):
     return int(m.group(1)) * mult[(m.group(2) or "").lower()]
 
 
-def plan(commands):
+NEED_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+
+
+def plan(commands, needs=()):
     """The Plan for commands, [(point, command)]: the points a run would
-    measure, {drive} left in each for the drive it runs on."""
+    measure, {drive} left in each for the drive it runs on; needs, the
+    other tools the config names (metadata.qd_needs, QD-082)."""
     p = Plan()
     p.points = len(commands)
     if not commands:
         return p
     p.prog = program_of(commands[0][1])
+    for n in needs:
+        n = ("%s" % n).strip()
+        if NEED_RE.match(n) and n != p.prog and n not in p.needs:
+            p.needs.append(n)
     words0 = words_of(commands[0][1])
     p.fio = bool(words0) and os.path.basename(words0[0]) == "fio"
     if not p.fio:
@@ -241,6 +253,9 @@ if P=$(command -v "$PROG" 2>/dev/null); then
 else
   say prog_missing "$PATH"
 fi
+for N in $NEEDS; do
+  if P=$(command -v "$N" 2>/dev/null); then say need "$N $P"; else say need_missing "$N"; fi
+done
 S=""
 if [ -n "$F" ]; then
   DEV=0
@@ -306,6 +321,7 @@ def script(p):
     head = ["set -f",
             "F=%s" % shlex.quote(p.file),
             "PROG=%s" % shlex.quote(p.prog),
+            "NEEDS=%s" % shlex.quote(" ".join(p.needs)),
             "FIO=%d" % (1 if p.fio else 0),
             "DIRECT=%d" % (1 if p.direct else 0),
             "ENGINES=%s" % shlex.quote(" ".join(p.engines))]
@@ -373,6 +389,15 @@ def judge(p, facts, answered, error=""):
                      "PATH (%s)" % (p.prog, one(facts, "prog_missing"))))
     else:
         rows.append(("program", OK, one(facts, "prog") or p.prog))
+    found = dict(v.split(" ", 1) for v in facts.get("need") or []
+                 if " " in v)
+    missing = facts.get("need_missing") or []
+    for n in p.needs:
+        if n in missing:
+            rows.append(("program", FAIL, "%s is not installed: not on the "
+                         "PATH, and the design needs it" % n))
+        elif n in found:
+            rows.append(("program", OK, found[n]))
     if not p.fio:
         return rows
     have_fio = "prog_missing" not in facts

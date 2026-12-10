@@ -231,9 +231,14 @@ qd doe init fio-drives                      # the screen on every drive of every
 qd doe analyze fio-drives-screen --per drive # each drive's own effects (default: per drive model)
 qd doe init net --from 'iperf3 -c peer -J' --vary sysctl:net.core.rmem_max=212992..16777216   # a host setting
 qd doe restore net                          # put back the host settings a stopped run could not
+qd doe init --list                          # the ready-made experiments, and doe's systems templates
+qd doe init tcp --set peer=db08             # one of them: TCP's sysctls, measured by iperf3
+qd doe init tcc --from-doe tcp_congestion_control --from 'iperf3 -c db08 -J -C {congestion_algo}' ...   # doe's template, a real command
 ```
 
-The last two vary a host's own settings and put them back
+The last three start from an experiment already written
+([Ready-made experiments](#ready-made-experiments-qd-doe-init---list)).
+The two before them vary a host's own settings and put them back
 ([Experimenting on a host's settings](#experimenting-on-a-hosts-settings)).
 The six before them are the steps of a fio tuning study, which
 [A fio tuning study, start to finish](fio-study.md) takes in order on
@@ -294,7 +299,8 @@ refused without `--yes`), then runs one small shell script a host or
 drive, one ssh each:
 
 - **the command's program**, on the PATH a non-interactive ssh session
-  has, with fio's version;
+  has, with fio's version, and **every other tool the config needs**
+  (`metadata.qd_needs`: ethtool for the nic starter, say);
 - for a fio command, **the test file's directory**, its filesystem, and
   **the free space** against `--size` (less what of the file is there
   already: fio reuses it);
@@ -556,6 +562,197 @@ qd doe net -- 4 of 4 points measured
   settings: run its follow-up with `qd doe next` and `qd doe run
   FOLLOWUP.json --like NAME`, which set them. A value read with a
   double quote in it cannot be kept exactly, so that host runs no point.
+
+### Ready-made experiments: `qd doe init --list`
+
+Some questions come up on every fleet: which congestion control and send
+buffer suit these links, what ring size and interrupt coalescing suit
+this NIC, whether the CPU governor and turbo matter for this work, what
+transparent huge pages do to it, what a drive's tail latency depends on.
+qd carries a starting experiment for each (QD-082), written the same way
+as fio's screen below: every factor, level and response explained in the
+config, the command that measures a point, the tools it needs, and the
+host settings it changes, which `qd doe run` puts back.
+
+```bash
+qd doe init --list                     # what each tunes and needs, and doe's systems templates
+qd doe init tcp --set peer=db08        # writes tcp-screen.json
+qd doe plan tcp-screen.json            # the 16 points: 8, twice
+qd doe run tcp-screen.json -s hosts.txt --sudo -j 1
+qd doe analyze tcp-screen              # what moves throughput and retransmits
+```
+
+| Starter | It tunes | Points | Needs | Changes on the host |
+|---|---|---|---|---|
+| `fio` | fio's parameters on one drive: IOPS, bandwidth, latency | 16 | fio; `--set filename=FILE` | nothing (fio writes the file) |
+| `fio-drives` | the same on every drive of every host | 16 | fio; each host's `drives=` | nothing |
+| `fio-latency` | block size, queue depth, jobs, read share, engine, for p99 and p99.9 latency | 16 | fio; `--set filename=FILE` | nothing |
+| `tcp` | congestion control, send buffer, streams | 16 | iperf3; `--set peer=HOST`; root | two sysctls |
+| `nic` | receive ring, interrupt coalescing, streams | 16 | iperf3, ethtool; `--set peer=HOST --set iface=NAME`; root | the NIC's ring and coalescing |
+| `cpu` | governor, turbo boost, threads | 16 | sysbench; cpufreq in `/sys`; root | every CPU's governor, the turbo switch |
+| `memory` | transparent huge pages, their defrag, access pattern, block | 16 | sysbench; root | THP `enabled` and `defrag` |
+
+Each is a **proposal**: the reason for every factor and level is its
+`description` in the file, and `qd doe init` prints the table of them.
+Edit levels, drop a factor or add one as with any config. The tools it
+needs are listed in the file (`metadata.qd_needs`), and `qd doe check
+CONFIG -s hosts.txt` checks that each host has every one of them before
+anything is set.
+
+**A value only you know.** A starter holds what it cannot know (the
+peer iperf3 talks to, the NIC under test, the file fio writes) as a
+fixed factor whose value is a placeholder in angle brackets. `qd doe
+init` says which are still to give, `qd doe plan` repeats it, and `qd doe
+run` and `qd doe check` refuse to start until each is given, naming the
+command that gives it:
+
+```
+qd: qd doe run nic-screen.json: iface is not given yet (iface is <the NIC under test, as ip link names it>): qd doe init nic --set iface=VALUE --set peer=db08 --force
+```
+
+`--set NAME=VALUE` gives it when the config is written; `--force` writes
+over a config already there, and the command it names keeps any value
+given before. A config moved or renamed is edited where it is
+(`fixed_factors`). `--set` will not take a placeholder as a value.
+
+**Settings are the host's own.** `tcp`, `nic`, `cpu` and `memory` vary
+host settings, as [Experimenting on a host's
+settings](#experimenting-on-a-hosts-settings) describes: each is read
+and kept before the first point, set and read back before each one,
+and put back at the end, on Ctrl-C, on `--max-fail`'s stop and on a
+host whose point failed; `qd doe restore NAME` puts back what a run
+could not. Every one of them needs root: `--sudo`, or hosts logged
+into as root.
+
+#### `tcp`: what the sender runs
+
+```bash
+ssh db08 iperf3 -s -D                         # the peer: one server, one test at a time
+qd doe init tcp --set peer=db08
+qd doe run tcp-screen.json -s hosts.txt --sudo -j 1
+qd doe analyze tcp-screen
+```
+
+Three factors at two levels, every combination, run twice:
+`congestion` (`net.ipv4.tcp_congestion_control`, cubic or bbr),
+`send_buffer` (the third value of `net.ipv4.tcp_wmem`, 4 MiB or 64
+MiB, its first two kept as they were) and `streams` (`iperf3 -P`, 1 or
+8). Each point is `iperf3 -c PEER -J -t 10 -O 2 -P STREAMS`, so the first
+two seconds of slow start are left out. The responses are
+`end.sum_received.bits_per_second` (throughput) and
+`end.sum_sent.retransmits`. bbr needs the `tcp_bbr` module (`modprobe
+tcp_bbr`): a host where the set does not take measures none of its bbr
+points, and the run says so. `-j 1` runs the hosts in turn, because one
+`iperf3 -s` serves one test at a time; give each host its own peer to
+run them at once. The peer's receive buffers are its own: this screen
+changes only the sender.
+
+#### `nic`: what the receiving NIC does
+
+```bash
+ssh db08 iperf3 -s -D
+qd doe init nic --set peer=db08 --set iface=ens1f1
+qd doe check nic-screen.json -s hosts.txt
+qd doe run nic-screen.json -s hosts.txt --sudo -j 1
+qd doe analyze nic-screen -c throughput,cpu
+```
+
+The host under test receives (`iperf3 -R`). `rx_ring` is the receive
+ring (`ethtool -G IFACE rx`, 512 or 4096), `rx_usecs` the interrupt
+coalescing delay (`ethtool -C IFACE rx-usecs`, 4 or 64 us), and
+`streams` 1 or 8, which spreads the flows over the NIC's queues. Adaptive
+coalescing is turned off while it runs (`adaptive_rx`, a held setting),
+so the delay set is the delay used, and is put back afterwards. The
+responses are throughput, retransmits and the receiver's CPU
+(`end.cpu_utilization_percent.host_total`), which is what a longer
+coalescing delay saves. **Use a NIC that does not carry your ssh
+session**: resizing the ring resets the link on most drivers, and each
+set waits (up to 20 s) for the link to come back before the point
+measures. The ring's levels must be within the pre-set maximums `ethtool
+-g IFACE` lists; edit them for a NIC whose maximum is lower.
+
+#### `cpu`: the frequency policy
+
+```bash
+qd doe init cpu
+qd doe run cpu-screen.json -s hosts.txt --sudo
+qd doe analyze cpu-screen
+```
+
+`governor` (performance or powersave, set on every CPU), `boost`
+(turbo off or on: `cpufreq/boost`, or `intel_pstate/no_turbo` the other
+way round) and `threads` (1 or 8), measured by `sysbench cpu
+--time=10 --cpu-max-prime=20000`: `events per second` and the `95th
+percentile` latency. A host without cpufreq (most virtual machines) or
+without a turbo switch runs none of its points, and the run says why.
+The energy-performance preference is left out: under intel_pstate or
+amd-pstate in active mode the performance governor fixes it.
+
+#### `memory`: transparent huge pages
+
+```bash
+qd doe init memory
+qd doe run memory-screen.json -s hosts.txt --sudo
+qd doe analyze memory-screen
+```
+
+A Plackett-Burman screen of `thp` (`transparent_hugepage/enabled`,
+always or never), `defrag` (madvise or always), sysbench's `access` (seq
+or rnd) and `block` (4M or 1G), measured by `sysbench memory` writing
+16 GiB in total: the response is `total time`, the time to write it, so
+less is better. (sysbench prints its rate inside a line provost cannot
+take a number from, so the screen fixes the amount and times it.)
+Huge pages matter most where memory is touched at random over more than
+the TLB covers, which is why access and block are factors beside them.
+
+#### `fio-latency`: a drive's tail
+
+```bash
+qd doe init fio-latency --set filename=/mnt/nvme1/qd-fio.dat
+qd doe run fio-latency-screen.json -s host.txt     # about 19 minutes
+qd doe analyze fio-latency-screen -c read_lat_p999,write_lat_p999
+```
+
+fio's screen above asks what moves IOPS; this one asks what moves the
+99th and 99.9th percentile completion latency, at the low queue depths a
+latency-bound service runs at: `bs` 4k or 16k, `iodepth` 1 or 8,
+`numjobs` 1 or 4, `rwmixread` 50 or 90 (writes stall reads behind them)
+and `ioengine` libaio or io_uring, always random and around the page
+cache (`--direct=1`). The responses are fio's
+`jobs.0.read.clat_ns.percentile.99.000000` and `.99.900000`, the same
+for writes, and the IOPS beside them, so a setting that buys a shorter
+tail by doing much less work shows. It writes only the file you name,
+as fio's screen does.
+
+#### doe's own templates: `qd doe init --from-doe`
+
+doe carries templates of its own (`doe init --list` lists them all),
+each a design with factors, levels and responses chosen for a question,
+but measured by a simulation (`sim.sh`) rather than on a host. `qd doe
+init --list` shows the systems ones; `--from-doe TEMPLATE` turns one into
+a config qd can run, with your command in place of the simulation:
+
+```bash
+qd doe init --from-doe tcp_congestion_control    # its factors and responses; writes nothing
+qd doe init tcc --from-doe tcp_congestion_control \
+    --from 'iperf3 -c db08 -J -t 10 -C {congestion_algo} -w {rmem_max_kb}K' \
+    --fix init_cwnd=10 --fix ecn=off \
+    --maximize throughput_gbps=end.sum_received.bits_per_second -s hosts.txt
+qd doe run tcc.json -s hosts.txt
+```
+
+It keeps the template's factors, levels, descriptions, design and
+responses, and drops what belongs to the simulation: `test_script`, its
+output directories, its runner, and the fixed values it held for its
+model (link speed, MTU), which the command does not take. The command
+must name every factor it keeps; `--fix NAME=VALUE` holds one out of the
+design instead, and `--vary` changes a factor's levels or adds one (a
+sysctl too), as for `--from`. A template's responses are named for its
+simulation's output, so each needs the column of your command's output
+that measures it: `--maximize RESPONSE=COLUMN` (or `--minimize`) gives
+it, and `qd doe init` says which still have none. The pilot runs the
+command once first, as for `--from`, and shows the columns provost
+found; `--no-pilot` leaves it out.
 
 ### A screen of fio's parameters: `qd doe init fio`
 
