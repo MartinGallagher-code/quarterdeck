@@ -36,11 +36,19 @@ cfg() { "$PY" -c 'import json,sys; c = json.load(open(sys.argv[1])); exec("print
 
 # a config as JSON with the pilot's seconds (and the timeout it sets) left
 # out: everything else of two configs for the same answers is the same
-same_part() { cfg "$1" '(c["metadata"].get("qd_pilot") or {}).pop("seconds", None) or c["metadata"].pop("qd_timeout", None) or c'; }
+same_part() {
+    "$PY" -c '
+import json, sys
+c = json.load(open(sys.argv[1]))
+c["metadata"].pop("qd_timeout", None)
+(c["metadata"].get("qd_pilot") or {}).pop("seconds", None)
+print(json.dumps(c, sort_keys=True))' "$1"
+}
 
 runs() { cat "$TEST_TMPDIR/bench.log"; }
 
-# wizard ANSWER... -- QD-ARGS...: qd doe new at a terminal, each answer
+# wizard ANSWER... -- QD-ARGS...: qd doe new (WIZ_VERB=init: qd doe
+# init) at a terminal, each answer
 # typed once a question is waiting (^C sends Ctrl-C); the screen, then
 # rc=N, in wiz.out
 wizard() {
@@ -51,7 +59,7 @@ rest = sys.argv[3:]
 i = rest.index("--")
 answers, argv = rest[:i], rest[i + 1:]
 master, slave = pty.openpty()
-p = subprocess.Popen([py, qd, "doe", "new"] + argv,
+p = subprocess.Popen([py, qd, "doe", os.environ.get("WIZ_VERB", "new")] + argv,
                      stdin=slave, stdout=slave, stderr=slave)
 os.close(slave)
 out, sent, end, last = b"", 0, time.time() + 120, time.time()
@@ -123,8 +131,10 @@ t_at_a_terminal_it_writes_what_init_from_writes() {
     line="$(grep -A1 "The same in one line" a/wiz.out | tail -1)"
     assert_eq "$(printf '%s' "$line" | sed 's/^ *//')" \
         "qd doe init net --from 'bench {streams} {window}' --vary streams=1..16 --vary window=64..4096 --maximize throughput_gbps"
-    (cd b && qd doe init net --from "$CMD" --vary streams=1..16 \
-        --vary window=64..4096 --maximize throughput_gbps > /dev/null 2>&1)
+    # init --from with the same flags, its response chosen at the pilot
+    # the same way
+    (cd b && WIZ_VERB=init wizard "1" "" -- net --from "$CMD" \
+        --vary streams=1..16 --vary window=64..4096)
     assert_file_exists a/net.json
     assert_file_exists b/net.json
     assert_eq "$(same_part a/net.json)" "$(same_part b/net.json)"
@@ -221,8 +231,10 @@ line"
     # the line, run as it is, writes what the wizard writes for the answers
     eval "$(sed 's/^qd /qd_rc /' line)" > /dev/null 2>&1
     assert_status "$QD_RC" 0
+    # the wizard, the response given as the line gives it
     mkdir w
-    (cd w && wizard "${ANSWERS[@]}" --)
+    (cd w && wizard "$CMD" "" "" "" "1" "" "" -- net --maximize throughput_gbps)
+    assert_not_contains "$(cat w/wiz.out)" "which to improve?"
     assert_eq "$(same_part net.json)" "$(same_part w/net.json)"
     # with nothing given, the line names what is still to give
     qd_rc doe new < /dev/null > line 2> err
