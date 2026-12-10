@@ -25,7 +25,7 @@ Judge and report
 Larger jobs
   qd split [HOSTS] --by rack|--into N  one host list into several
   qd campaign new|run|status|retry|ls  a system in parts, progress kept
-  qd doe init|plan|check|run|status|analyze|next|surface  experiments
+  qd doe new|init|plan|check|run|status|analyze|next|surface  experiments
   qd join RUN TELEMETRY                beside Splunk/Prometheus samples
 Stores and output
   qd store new|ls|use|rename|rm|clear|export|import    named stores
@@ -5395,6 +5395,11 @@ def pacing_lines(pace):
 def cmd_doe(args):
     from . import doe as doemod
     what = args.action
+    if what is None:
+        return doe_start(args)
+    if what == "new":
+        from . import doenew
+        return doenew.cmd_new(sys.modules[__name__], args, doemod)
     sets = []
     for item in getattr(args, "sets", None) or []:
         name, eq, value = item.partition("=")
@@ -5617,6 +5622,24 @@ def cmd_doe(args):
         return doe_optimize(args, st, doemod)
     die("unknown doe action %r (init, plan, check, run, status, restore, "
         "analyze, next, surface, optimize)" % what)
+
+
+def doe_start(args):
+    """qd doe with no action: where a beginner starts (QD-083), and the
+    other ways in."""
+    lines = ["%s doe -- designed experiments: doe designs, qd measures, doe "
+             "analyses" % PROG,
+             "  New to it?  %s doe new asks what to measure, what to vary and "
+             "where, a question at a time, and writes the experiment." % PROG]
+    lines.extend(next_steps([
+        ("%s doe new" % PROG, "a designed experiment by answering questions"),
+        ("%s doe init --list" % PROG, "the starting experiments, ready made"),
+        ("%s doe init NAME --from 'CMD {x}' --vary x=1..16" % PROG,
+         "any command, in one line"),
+        ("%s help doe" % PROG, "every action and flag"),
+        ("", 'docs/larger-jobs.md: "Designed experiments: qd doe"')]))
+    sys.stdout.write(render.page(lines))
+    return 0
 
 
 # the flags only `qd doe init NAME --from COMMAND` takes (QD-080)
@@ -8366,6 +8389,8 @@ HINTS = [
      "qd coverage facts iperf burnin -s hosts.txt --owed owed/"),
     ("Larger jobs", "A rack at a time, and know where I got to",
      "qd campaign new NAME -s hosts.txt --by rack -- CMD; qd campaign run NAME"),
+    ("Larger jobs", "Set up an experiment by answering questions",
+     "qd doe new"),
     ("Larger jobs", "Which settings matter, and how much?",
      "qd doe run design.json -s hosts.txt -- 'CMD {factor}'; qd doe analyze ..."),
     ("Larger jobs", "Which settings of any command matter?",
@@ -9376,12 +9401,13 @@ def build_parser():
 
     sp = verb("doe", "designed experiments: doe designs, qd measures, doe "
               "analyses")
-    sp.add_argument("action",
-                    choices=["init", "plan", "check", "run", "status",
+    sp.add_argument("action", nargs="?",
+                    choices=["new", "init", "plan", "check", "run", "status",
                              "restore", "analyze", "next", "surface",
                              "optimize"])
     sp.add_argument("target", metavar="CONFIG|NAME", nargs="?",
-                    help="init: a starting experiment (--list names them), "
+                    help="new: the new design's name (else it asks); "
+                    "init: a starting experiment (--list names them), "
                     "or with --from or --from-doe the new design's name; "
                     "plan/check/run: a doe "
                     "config; status: a design's or a study's name; "
