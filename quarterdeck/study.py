@@ -206,6 +206,8 @@ def run_cells(e, responses, agg):
     every host the run had, each response the agg of that host's numbers
     on rows that are ok (on its family's base scale, as `qd doe analyze`
     reads them)."""
+    if doemod.is_do(e):
+        return do_run_cells(e, responses, agg)
     t = e.load("data")
     hi = t.index("host") if t.has("host") else None
     si = t.index("status") if t.has("status") else None
@@ -234,6 +236,32 @@ def run_cells(e, responses, agg):
                     v = tablemod.to_base(r[ci])[0]
                     if v is not None:
                         cells.append(repr(v))
+            v = stats.AGGS[agg](cells) if cells else None
+            vals.append(float(v) if v is not None else None)
+        out.append((host, status, vals))
+    return out
+
+
+def do_run_cells(e, responses, agg):
+    """run_cells for a design point that ran a `qd do` tool (QD-084): every
+    host its tables name, each response from the table that has it, and
+    the run's status ok where the tool exited 0 (else exit N)."""
+    rc = e.meta.get("rc")
+    status = "ok" if doemod.do_answered(e) else \
+        "exit %s" % rc if rc != 0 else "nothing filed"
+    order, by = [], {}
+    for i, (_, col) in enumerate(responses):
+        for host, _, _, v in doemod.point_cells([e], col):
+            if host not in by:
+                order.append(host)
+                by[host] = [[] for _ in responses]
+            by[host][i].append(repr(v))
+    if not order:
+        return [("", status, [None for _ in responses])]
+    out = []
+    for host in order:
+        vals = []
+        for cells in by[host]:
             v = stats.AGGS[agg](cells) if cells else None
             vals.append(float(v) if v is not None else None)
         out.append((host, status, vals))
