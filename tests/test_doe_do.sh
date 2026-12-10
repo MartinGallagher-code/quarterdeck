@@ -96,11 +96,16 @@ t_each_point_runs_the_tool_once() {
     # a capture, the design, the point and its factors on every row
     assert_eq "$(qd log | grep -c mx_pps)" "4"
     assert_contains "$(qd log latest)" "do"
-    ds="$(qd show mx-pps.reports --format csv)"
-    assert_contains "$ds" "design,point,size,streams"
-    assert_contains "$ds" "mx-pps,1,1024,4"
-    assert_contains "$(qd show mx-pps.mx_export --format csv)" \
-        "design,point,size,streams"
+    if has_batch; then
+        # provost's dataset carries them as columns (batch --context-columns)
+        ds="$(qd show mx-pps.reports --format csv)"
+        assert_contains "$ds" "design,point,size,streams"
+        assert_contains "$ds" "mx-pps,1,1024,4"
+        assert_contains "$(qd show mx-pps.mx_export --format csv)" \
+            "design,point,size,streams"
+    else
+        echo "  (this provost files one capture at a time: dataset columns not checked)"
+    fi
     # and the run's own table shows the factors beside what the tool wrote
     assert_contains "$(qd show latest:reports --format csv | head -1)" \
         "ts,host,dir,peer,pps,size,streams"
