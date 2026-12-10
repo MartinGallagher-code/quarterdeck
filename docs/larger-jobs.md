@@ -213,7 +213,25 @@ such a machine, run one worker per store, or switch the machine to GNU's
 
 ## Designed experiments: `qd doe`
 
+**New to it? Start with `qd doe new`.** It asks, one question at a time,
+what to measure (a ready-made experiment, a saved probe, or any command
+with `{name}` where each setting goes), what to vary and over what range
+(each with a suggestion Enter takes), whether you want to know which
+settings matter or the best settings, and where to run it. Then it runs
+the command once, as a pilot, asks which of the numbers it printed should
+get better and which way, and writes the experiment: its plan, how many
+runs and how long, and the two commands to run it and analyse it
+(`qd doe run NAME.json`, then `qd doe analyze NAME`). Nothing else runs,
+nothing is written over, and Ctrl-C stops it with nothing written.
+
+It ends with the one line that writes the same experiment, `qd doe init
+NAME --from ... --vary ...` (below, [Any command](#any-command-qd-doe-init---from)),
+to type next time or put in a script. Off a terminal, `qd doe new` asks
+nothing: it prints that line from what it was given (`--from`, `--vary`,
+`--fix`, `--maximize`) and exits 1.
+
 ```bash
+qd doe new                                  # a question at a time: the experiment written, and how to run it
 qd doe plan iperf.json                      # the design doe makes: points, blocks, levels
 qd doe check fio-screen.json -s hosts.txt   # is each host ready: fio, room for the file, O_DIRECT, engines
 qd doe run iperf.json -s hosts.txt -- 'iperf3 -c peer -P {streams} -w {window}'

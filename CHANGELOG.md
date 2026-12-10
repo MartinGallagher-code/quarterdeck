@@ -5,6 +5,33 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.57.0 — 2026-12-10
+
+A designed experiment by answering questions: `qd doe new` (QD-083).
+Minor: a new action.
+
+### Added
+- **`qd doe new [NAME]`** asks, a question at a time and each with a
+  default Enter takes: what to measure (a starting experiment, a saved
+  probe, or a command with `{name}`s), what to vary (each `{name}`'s
+  range, with a suggested one, or a value to hold it at, and any of the
+  host's sysctls), what to learn (which settings matter, or the best
+  settings), where (the hosts as `qd run` finds them, or this machine),
+  then the pilot and which of its numbers to improve. The answers become
+  the `qd doe init NAME --from ...` line, and that command writes the
+  config, so the two always agree; the line is printed at the end to type
+  next time. A starting experiment goes to `qd doe init KIND --set ...`
+  the same way.
+- A wrong answer is asked again with the reason; Ctrl-C, or the input
+  ending, writes nothing; it never writes over a file and runs nothing but
+  the pilot. Off a terminal it asks nothing: it prints the equivalent
+  `qd doe init` line (from the `--from`, `--vary`, `--fix` and
+  `--maximize` given to it, or with what is still to give named) and
+  exits 1.
+- **`qd doe`** with no action says where to start, `qd doe new` first,
+  instead of an argparse error; `qd hints` lists it under "Larger jobs",
+  and docs/larger-jobs.md's "Designed experiments" opens with it.
+
 ## 0.56.0 — 2026-12-09
 
 Ready-made experiments beyond fio: `qd doe init --list` names them, each
