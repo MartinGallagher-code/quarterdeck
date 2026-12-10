@@ -182,7 +182,7 @@ del c["metadata"]["qd_do"]
 json.dump(c, open("plain.json", "w"))
 EOF
     mx_qd doe run plain.json -s servers.txt --do -- \
-        mx run --servers {hosts} --size {size} --streams {streams} \
+        mx run --servers '{hosts}' --size '{size}' --streams '{streams}' \
         > out 2> /dev/null
     assert_status "$QD_RC" 0
     assert_contains "$(cat out)" "4 of 4 points measured"
@@ -215,7 +215,7 @@ t_a_missing_tool_is_refused_before_any_point() {
     assert_contains "$(cat err)" "no design 'mx-pps'"
     # a command that is no tool qd do knows, and not here either
     qd_rc doe run mx.json -s servers.txt --do -- \
-        nosuch-tool --servers {hosts} -s {size} -n {streams} 2> err
+        nosuch-tool --servers '{hosts}' -s '{size}' -n '{streams}' 2> err
     assert_status "$QD_RC" 127
     assert_contains "$(cat err)" "cannot run nosuch-tool, the design's tool: no such command here"
     assert_contains "$(cat err)" "the tools qd do knows: mx, iperf-orchestrator"
@@ -279,7 +279,7 @@ t_what_it_takes_and_what_it_does_not() {
     mx_config
     # a tool that reads no host file is given no hosts
     mx_qd doe run mx.json -s servers.txt --do -- \
-        mx run --size {size} --streams {streams} 2> err
+        mx run --size '{size}' --streams '{streams}' 2> err
     assert_status "$QD_RC" 2
     assert_contains "$(cat err)" "gives its tool no hosts"
     mx_qd doe run mx.json -s servers.txt --blocks-by rack 2> err
