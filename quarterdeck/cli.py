@@ -5637,7 +5637,7 @@ def doe_start(args):
         ("%s doe init NAME --from 'CMD {x}' --vary x=1..16" % PROG,
          "any command, in one line"),
         ("%s help doe" % PROG, "every action and flag"),
-        ("", 'docs/larger-jobs.md: "Designed experiments"')]))
+        ("", 'docs/larger-jobs.md: "Designed experiments: qd doe"')]))
     sys.stdout.write(render.page(lines))
     return 0
 
