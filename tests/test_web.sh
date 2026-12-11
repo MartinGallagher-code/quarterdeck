@@ -412,6 +412,218 @@ t_a_designs_surface() {
     assert_contains "$out" "no design 'nope'"
 }
 
+# QD-085: the stand-in drives study (test_doe_drives.sh's, from the
+# helper's drives_fleet), but h2's second drive is a model of its own, an
+# ST8000, whose every call fails: a group with nothing measured beside
+# three that measured every point
+drives_design() {
+    stand_in_doe
+    drives_fleet
+    cat > hosts.txt <<'EOF'
+h1 drives=/srv/nvme0/qd-fio.dat,/srv/sata0/qd-fio.dat drive_model=PM9A3,ST4000 rack=r1
+h2 drives=/srv/nvme0/qd-fio.dat,/srv/sata1/qd-fio.dat drive_model=PM9A3,ST8000 rack=r1
+EOF
+    qd doe init fio-drives > /dev/null
+    FIO_FAIL_FILE=sata1 qdf_rc doe run fio-drives-screen.json -s hosts.txt -q > run.out 2>&1
+}
+
+# a key of the JSON qd web answers at PATH, as JSON (sorted keys)
+web_api() {
+    "$PY" - "$URL" "$1" "$2" <<'EOF'
+import json, sys, urllib.request, urllib.error
+base, path, expr = sys.argv[1:4]
+try:
+    with urllib.request.urlopen(base.rstrip("/") + path) as r:
+        d = json.loads(r.read().decode("utf-8"))
+except urllib.error.HTTPError as e:
+    d = dict(json.loads(e.read().decode("utf-8")), status=e.code)
+print(json.dumps(eval(expr, {"d": d}), sort_keys=True))
+EOF
+}
+
+# every group under every per the page offers: the design's figures in
+# qd web against `qd doe analyze --per P --group G` in the terminal, a
+# point at a time, each written as the terminal writes it.  Prints a line
+# a group: per, group, how many points it measured.
+per_group_figures() {
+    "$PY" - "$URL" "$QD_DIR" <<'EOF'
+import json, os, re, subprocess, sys, urllib.request, urllib.error
+try:
+    from urllib.parse import quote
+except ImportError:
+    from urllib import quote
+url, qd_dir = sys.argv[1:3]
+sys.path.insert(0, qd_dir)
+from quarterdeck.stats import fmt_num
+
+def get(path):
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + path) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        sys.exit("%s: %d %s" % (path, e.code, e.read().decode("utf-8")))
+
+def cli(args):
+    p = subprocess.Popen([sys.executable, os.path.join(qd_dir, "qd"), "doe",
+                          "analyze", "fio-drives-screen", "-c", "read_iops"]
+                         + args, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, universal_newlines=True)
+    out, err = p.communicate()
+    return p.returncode, out, err
+
+base = "/api/design?name=fio-drives-screen&c=jobs.0.read.iops"
+for per in get(base)["pers"]:
+    d = get(base + "&per=" + per)
+    gs = [g for g, _ in d["groups"]] or [None]
+    for g in gs:
+        args = ["--per", per] + (["--group", g] if g is not None else [])
+        w = get(base + "&per=" + per +
+                ("&group=" + quote(g) if g is not None else ""))
+        if (w["per"], w["group"]) != (per, g):
+            sys.exit("asked for %s %s, given %s %s"
+                     % (per, g, w["per"], w["group"]))
+        web = dict((str(p["point"]), fmt_num(p["value"]))
+                   for p in w["points"])
+        rc, out, err = cli(args)
+        if rc == 0:
+            # the table: point, factors, samples, the value
+            term = {}
+            for ln in out.split("\n\n")[0].splitlines():
+                m = re.match(r"^\s+(\d+)\s.*\s\d+\s+(\S+)$", ln)
+                if m:
+                    term[m.group(1)] = m.group(2)
+            if not term or web != term:
+                sys.exit("%s %s: web %s, terminal %s" % (per, g, web, term))
+        elif "only 0 of the design's 8 points have a jobs.0.read.iops" \
+                not in err or any(web.values()) or w["measured"]:
+            sys.exit("%s %s: the terminal said %r; web %s" % (per, g, err,
+                                                              web))
+        print("%s %s %d" % (per, g, w["measured"]))
+EOF
+}
+
+t_a_designs_charts_per_group() {
+    fixture drives drives_design
+    start_web
+    p='/api/design?name=fio-drives-screen&c=jobs.0.read.iops'
+    # by default as the terminal: per drive model, the first of them
+    assert_eq "$(web_api "$p" '[d["per"], d["group"], d["default_per"], d["pers"], d["members"]]')" \
+        '["model", "PM9A3", "model", ["model", "drive", "host", "fleet"], ["h1:/srv/nvme0/qd-fio.dat", "h2:/srv/nvme0/qd-fio.dat"]]'
+    assert_eq "$(web_api "$p" '[g for g, _ in d["groups"]]')" '["PM9A3", "ST4000", "ST8000"]'
+    # with no -c the page opens on the first response, found by the
+    # column it reads (read_iops: jobs.0.read.iops), not on the first
+    # numeric column fio wrote (jobs.0.groupid)
+    assert_eq "$(web_api '/api/design?name=fio-drives-screen' 'd["column"]')" '"jobs.0.read.iops"'
+    # every group of every per, in the order first run (a drive slot at
+    # a time): the same figures as the terminal's
+    out="$(per_group_figures)" || fail "$out"
+    assert_eq "$out" "model PM9A3 8
+model ST4000 8
+model ST8000 0
+drive h1:/srv/nvme0/qd-fio.dat 8
+drive h2:/srv/nvme0/qd-fio.dat 8
+drive h1:/srv/sata0/qd-fio.dat 8
+drive h2:/srv/sata1/qd-fio.dat 0
+host h1 8
+host h2 8
+fleet None 8"
+    # each model its own big factor, as `qd doe analyze` ranks them; the
+    # fleet pooled, the median a point is an NVMe drive's, and the
+    # ST4000's numjobs is lost -- what the picker is for
+    big='[m["factor"] for m in d["main"] if m["size"]]'
+    assert_eq "$(web_api "$p&per=model&group=PM9A3" "$big")" '["iodepth"]'
+    assert_eq "$(web_api "$p&per=model&group=ST4000" "$big")" '["numjobs"]'
+    assert_eq "$(web_api "$p&per=fleet" "$big")" '["iodepth"]'
+    # the points table follows the picker: the group's drives that
+    # answered of those the point ran on
+    ok='sorted(set(r[5] for r in d["status"]["rows"]))'
+    assert_eq "$(web_api "$p&per=model&group=PM9A3" "$ok")" '["2/2"]'
+    assert_eq "$(web_api "$p&per=model&group=ST8000" "[$ok, d['status']['done']]")" '[["0/1"], 0]'
+    assert_eq "$(web_api "$p&per=drive&group=h1:/srv/sata0/qd-fio.dat" "$ok")" '["1/1"]'
+    assert_eq "$(web_api "$p&per=fleet" "[$ok, d['status']['done'], d['group']]")" '[["3/4"], 8, null]'
+    # the surface of one group, as the design's page asks for it
+    assert_eq "$(web_api "/api/surface?name=fio-drives-screen&c=jobs.0.read.iops&per=model&group=ST4000" '[d["measured"], d["group"], d["per"]]')" \
+        '[8, "ST4000", "model"]'
+    # what is not there is said, as the terminal says it
+    assert_eq "$(web_api "$p&per=model&group=nope" '[d["status"], d["error"]]')" \
+        "[400, \"fio-drives-screen has no model 'nope': its models are PM9A3, ST4000, ST8000\"]"
+    assert_eq "$(web_api "$p&per=rack" 'd["status"]')" '400'
+    assert_eq "$(web_api "$p&per=fleet&group=PM9A3" 'd["status"]')" '400'
+}
+
+# a group that measured nothing is blank everywhere, never zero
+t_a_group_with_nothing_measured_is_blank() {
+    fixture drives drives_design
+    qd_rc doe analyze fio-drives-screen -c read_iops --group ST8000 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "only 0 of the design's 8 points have a jobs.0.read.iops to analyse for model ST8000"
+    start_web
+    p='/api/design?name=fio-drives-screen&c=jobs.0.read.iops&per=model&group=ST8000'
+    assert_eq "$(web_api "$p" '[d["measured"], d["total"], sorted(set(x["value"] for x in d["points"]))]')" '[0, 8, [null]]'
+    assert_eq "$(web_api "$p" '[sorted(set(c["mean"] for m in d["main"] for c in m["levels"])), d["pareto"]]')" '[[null], []]'
+    assert_eq "$(web_api "$p" 'sorted(set(c["mean"] for x in d["interactions"] for r in x["cells"] for c in r))')" '[null]'
+    # the study's rows of it: there, unmeasured; the chart draws none
+    s='/api/study?study=fio-drives-screen&c=read_iops&per=model&group=ST8000'
+    assert_eq "$(web_api "$s" '[d["total"], sorted(set(r[d["columns"].index("read_iops")] for r in d["rows"]))]')" '[8, [""]]'
+    assert_eq "$(web_api "$s" '[d["chart"]["unmeasured"], sorted(set(m[2] for x in d["chart"]["series"] for m in x["levels"]))]')" '[8, [null]]'
+}
+
+# the study's rows (QD-070) per group: what `qd compare --study --per
+# --group` prints, in the same order
+t_a_studys_rows_per_group() {
+    fixture drives drives_design
+    start_web
+    s='/api/study?study=fio-drives-screen&c=read_iops'
+    # every row by default, as the terminal: a run and a drive each, the
+    # drive and its model as columns
+    assert_eq "$(web_api "$s" '[d["per"], d["group"], d["pers"], d["total"], d["drives"]]')" \
+        '["fleet", null, ["model", "drive", "host", "fleet"], 32, true]'
+    assert_eq "$(web_api "$s" 'd["columns"][:6]')" '["design", "point", "host", "drive", "drive_model", "read_iops"]'
+    for pg in "model PM9A3" "model ST4000" "drive h2:/srv/sata1/qd-fio.dat" "host h1"; do
+        read -r per group <<< "$pg"
+        qd compare --study fio-drives-screen -c read_iops --per "$per" --group "$group" --format csv | sed 1d > cli.csv
+        web_api "$s&per=$per&group=$group" '"\n".join(",".join(r) for r in d["rows"])' | "$PY" -c 'import json,sys; print(json.loads(sys.stdin.read()))' > web.csv
+        [ -s cli.csv ] || fail "no rows for $pg"
+        assert_eq "$(cat web.csv)" "$(cat cli.csv)"
+    done
+    assert_eq "$(wc -l < cli.csv | tr -d ' ')" "16"
+    # the chart is of the group's rows: PM9A3's medians at each bs, both
+    # drives at every point
+    assert_eq "$(web_api "$s&per=model&group=PM9A3&factor=iodepth" '[[m[1], m[2], m[3]] for m in d["chart"]["series"][0]["levels"]]')" \
+        '[["1", 20050.0, 8], ["32", 50050.0, 8]]'
+    # a per with no group: the page shows the first; the terminal asks
+    assert_eq "$(web_api "$s&per=model" '[d["group"], d["total"]]')" '["PM9A3", 16]'
+    qd_rc compare --study fio-drives-screen --per model 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "--per model: which model? The study fio-drives-screen has 3 models: --group NAME, one of PM9A3, ST4000, ST8000"
+    # --group alone is a drive model where the hosts named drives
+    assert_contains "$(qd compare --study fio-drives-screen -c read_iops --group ST4000)" "only model ST4000 (h1:/srv/sata0/qd-fio.dat)"
+    qd_rc compare --study fio-drives-screen --group nope 2> err
+    assert_contains "$(cat err)" "the study fio-drives-screen has no model 'nope': its models are PM9A3, ST4000, ST8000"
+    qd_rc compare latest --per model 2> err
+    assert_contains "$(cat err)" "--per groups a study's rows: it goes with --study"
+}
+
+# mutation: the design's route ignores per, and the per-group case fails
+t_mutation_per_ignored_fails() {
+    mkdir -p "$TEST_TMPDIR/mut"
+    cp -R "$QD_DIR/quarterdeck" "$QD_DIR/qd" "$TEST_TMPDIR/mut/"
+    "$PY" - "$TEST_TMPDIR/mut/quarterdeck/web.py" <<'EOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+cut = '''        return doemod.view(self.book, name, cfg, one(q, "per") or None,
+                           one(q, "group") or None)'''
+if s.count(cut) != 1:
+    sys.exit("the mutation no longer applies to web.py")
+open(p, "w", encoding="utf-8").write(
+    s.replace(cut, '''        return doemod.view(self.book, name, cfg, None, None)'''))
+EOF
+    if (QD_DIR="$TEST_TMPDIR/mut" t_a_designs_charts_per_group) > mut.out 2>&1; then
+        fail "the mutant that ignores per still passed"
+    fi
+}
+
 t_raw_export_and_overlay() {
     fixture seed seed
     start_web
@@ -696,6 +908,10 @@ run_test "campaigns and designs, and their runs"     t_campaigns_and_designs_are
 run_test "a design's charts: the engine's figures"   t_a_designs_charts
 run_test "a design's charts: blank is left out"      t_a_designs_blank_points
 run_test "a design's response surface"              t_a_designs_surface
+run_test "a design per drive model, drive, host"    t_a_designs_charts_per_group
+run_test "a group that measured nothing is blank"   t_a_group_with_nothing_measured_is_blank
+run_test "a study's rows per group"                 t_a_studys_rows_per_group
+run_test "mutation: per ignored, and the case fails" t_mutation_per_ignored_fails
 run_test "telemetry joined as the terminal joins it" t_join_is_the_terminal_s
 run_test "raw answers, export, overlay"             t_raw_export_and_overlay
 run_test "static page; nothing escapes its root"    t_static_page_and_no_escape

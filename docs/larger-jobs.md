@@ -361,10 +361,14 @@ which it empties first). qd says where the report is. A design's page in
 chart per factor (the mean response at each level, on one scale) and an
 interaction chart for any two factors (a line per level of the second;
 lines that are not parallel are an interaction), with a picker for the
-column and for how each point is reduced over its hosts. The figures are
-plain means of the points measured, worked out by qd's engine; a point
-not measured is left out of every mean and shows as a gap, never as
-zero. Significance, ANOVA and the fitted models are doe's: its report
+column and for how each point is reduced over its hosts. Where the
+design ran on more than one host, a third picker chooses whose rows the
+page reads: each drive model, each drive or each host, one at a time, or
+nothing (every row pooled), as `qd doe analyze --per --group` does (see
+"Every drive on every host" below); the points table follows it. The
+figures are plain means of the points measured, worked out by qd's
+engine; a point not measured is left out of every mean and shows as a
+gap, never as zero. Significance, ANOVA and the fitted models are doe's: its report
 is linked from the page once `--report` has kept one in the cache.
 
 ### Any command: `qd doe init --from`
@@ -1165,6 +1169,7 @@ qd doe status fio-screen                       # the screen's points, then every
 qd compare --study fio-screen                  # every run of every design, a row per run and host
 qd compare --study fio-screen -c read_iops --sort -read_iops
 qd compare --study fio-screen --where 'iodepth>=16' --format csv
+qd compare --study fio-drives-screen --per model --group PM9A3   # one drive model's rows
 qd web                                         # Studies: the same table, sortable and filterable, and a chart
 ```
 
@@ -1176,11 +1181,13 @@ qd web                                         # Studies: the same table, sortab
   per design. `qd doe status SCREEN` lists the study's designs under the
   screen's own points once there are two; `qd doe status STUDY` for a
   study named for no design lists its designs alone.
-- **The rows.** One per run and host: the design, the point, the host,
-  then each response (`-c COL,COL`, a column or a config's response by
+- **The rows.** One per run and host (and drive, where the hosts named
+  their drives: then `drive` and `drive_model` follow `host`): the
+  design, the point, the host, then each response (`-c COL,COL`, a column or a config's response by
   name; by default every response the configs name a column for), then
   every factor, then the host's status and the run. A response is one
-  number from that host's rows that are ok (the median, or `--agg`), on
+  number from that host's (or drive's) rows that are ok (the median, or
+  `--agg`), on
   its family's base scale as `qd doe analyze` reads it. Every run is
   there once, a point measured again (`--redo`) as a second row.
 - **The factors.** A factor is a column when any design varied it, or
@@ -1192,9 +1199,15 @@ qd web                                         # Studies: the same table, sortab
   nor held is blank on its rows, and said.
 - **Blank is not measured.** A host that failed a point has no response
   on its row, never 0, and its status says why.
+- **One group's rows** (QD-085): `--per drive|model|host` and `--group
+  NAME` narrow the rows to one drive, drive model or host, as `qd doe
+  analyze` groups them. `--group` alone is a drive model where the hosts
+  named drives, else a host; `--per` alone needs `--group` when there is
+  more than one, and says which there are. By default, and with `--per
+  fleet`, every row.
 - `--where` and `--sort` work as in `qd show`; `--format csv` gives every
-  column for a spreadsheet. `--group`, `--last`, `--baseline`, `--peers`,
-  `--key` and `--table` do not go with `--study`.
+  column for a spreadsheet. `--last`, `--baseline`, `--peers`, `--key`
+  and `--table` do not go with `--study`.
 
 In `qd web` a study of two designs or more is listed above the campaigns
 and designs. Its page lists the designs (what each varies and holds, how
@@ -1203,8 +1216,10 @@ click on a column's heading and filtered by the bar above it, a held
 factor's level in grey italics; a row opens its run. Above the table, a
 chart of a response against a factor (by default the factor the latest
 design varied first), each design a colour: a dot per run and host, and
-a line through the design's median at each level. The server works out
-the rows, their order, the filter, the points and the medians
+a line through the design's median at each level. Where the designs ran
+on more than one host, a picker narrows the table and the chart to one
+drive model, drive or host, as `--per --group` does. The server works
+out the rows, their order, the filter, the points and the medians
 (`/api/study`), with the same code as `qd compare --study`.
 
 ### Rounds until an optimum: `qd doe optimize`
@@ -1473,5 +1488,13 @@ one drive at a time a point is a run per drive slot, so optimize says
 how many runs a point takes and plans with that (`a point is 2 runs, a
 drive at a time`).
 
-qd web's pages for a design read every drive pooled, one value a point,
-as `--per fleet` does.
+**In `qd web`** (QD-085) a design's page reads one group at a time: a
+picker chooses what a group is (drive model, drive, host, or nothing:
+every row pooled, as `--per fleet`) and which group, and the Pareto, the
+main-effects and interaction charts, the response surface and the points
+table all follow it, each figure the engine's, the same as `qd doe
+analyze --per P --group G` gives. It starts where the terminal does
+(per drive model where the hosts named drives, the follow-up's own group
+for a follow-up), with the first group. A group that measured nothing
+shows as gaps, never zeros. A study's page has the same picker (see "A
+study, every run of it" above).

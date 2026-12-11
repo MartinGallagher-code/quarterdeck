@@ -5,6 +5,53 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.0 — 2026-12-10
+
+`qd web` shows a design, and a study, one drive model, drive or host at a
+time, as `qd doe analyze --per --group` does in the terminal (QD-085).
+Minor: a new picker, and `--per`/`--group` for `qd compare --study`.
+
+### Added
+- **A design's page in `qd web` has a picker** for what a group is (drive
+  model, drive, host, or nothing: every row pooled) and which group. Its
+  Pareto, main-effects and interaction charts, its response surface and
+  its points table all follow it. It starts where the terminal does: per
+  drive model where the hosts named drives (a follow-up's own group for
+  a follow-up), with the first group. Before, the page pooled every drive
+  of every host, which hides the differences a drives study is after.
+- **The points table is the group's**: a point's runs on its drives or
+  hosts, how many of them answered (`ok`), and the group's value of the
+  column with its samples. A group that measured nothing is blank, never
+  zero.
+- **`/api/design` and `/api/surface` take `per` and `group`**, and say
+  what the picker offers (`pers`, `groups`, `members`, `default_per`).
+  Every figure is the engine's: `doe.view` chooses the group with the
+  same rules as `qd doe analyze`, and an unknown group is refused with
+  the groups there are.
+- **`qd compare --study --per drive|model|host --group NAME`** narrows a
+  study's rows to one group; `--group` alone is a drive model where the
+  hosts named drives, else a host. qd web's study view has the same
+  picker (`/api/study?per=&group=`), the chart of the group's rows.
+
+### Changed
+- **A study's rows are a run and a drive** where the hosts named their
+  drives, with `drive` and `drive_model` after `host`. Before, a host's
+  drives run together (`--drives-together`) were one row each with every
+  drive's numbers pooled, the same row once a drive.
+- `qd doe analyze`'s choice of groups (`--per`, `--group`, `--block`)
+  moved from the command into the engine (`doe.selections`), so the
+  terminal and the page cannot choose differently; what it prints is
+  unchanged.
+- `qd compare --study` took no `--group` and said to leave it out; it now
+  narrows the rows to that group.
+
+### Fixed
+- **A design's page in `qd web` opened on the wrong column** when its
+  responses name the column they read (every starter does): it matched
+  the responses by name only, so the fio starters opened on
+  `jobs.0.groupid`, all zeros. It now opens on the first response that
+  was measured, found by its column as `qd doe analyze` finds it.
+
 ## 0.58.0 — 2026-12-10
 
 A design whose points are measured by a fleet-wide `qd do` tool (mx,

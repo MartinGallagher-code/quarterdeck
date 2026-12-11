@@ -32,6 +32,9 @@
 #   stand_in_fio            a fio whose JSON answer is a known function of
 #                           its options (FIO_FAIL=TEXT: fails, as fio does,
 #                           when its arguments contain TEXT)
+#   stand_in_drive_fio      a fio whose drives differ by model and host
+#   drives_fleet            two hosts with a PM9A3 and an ST4000 each,
+#                           in hosts.txt (QD-073, QD-085)
 #   stand_in_host_tools     dd and df for qd doe check (FAKE_NO_DIRECT,
 #                           FAKE_DF_AVAIL_KIB)
 #   path_without CMD...     this PATH without those commands
@@ -1441,6 +1444,86 @@ if err:
 EOF
     chmod +x "$FAKE_BIN/fio"
     export PATH="$FAKE_BIN:$PATH"
+}
+
+# A fio for every drive on every host (QD-073), whose drives differ: on a
+# PM9A3 (a file under /srv/nvme*) read IOPS is moved by iodepth alone, on
+# an ST4000 (under /srv/sata*) by numjobs alone, and host h2 reads 100
+# IO/s more than h1 everywhere.  FIO_PEAK_NVME / FIO_PEAK_SATA=iodepth=D,
+# numjobs=J make that model's read IOPS a hill with its top at (D, J)
+# instead; FIO_FAIL_FILE=TEXT fails every call whose file has TEXT in it;
+# FIO_SLEEP=S sleeps S seconds a call.  Every call is logged in
+# $FAKE_BIN/fio-log (host, file, start, end).  For test_doe_drives.sh,
+# and test_web.sh's per-group views (QD-085).
+stand_in_drive_fio() {
+    cat > "$FAKE_BIN/fio" <<'EOF'
+#!/usr/bin/env python3
+import json, os, sys, time
+o = {}
+for x in sys.argv[1:]:
+    if x.startswith("--"):
+        k, _, v = x[2:].partition("=")
+        o[k] = v
+def num(k, d):
+    return float(o.get(k, d).lower().rstrip("kib"))
+bs, depth, jobs = num("bs", "4k"), num("iodepth", "1"), num("numjobs", "1")
+f, host = o.get("filename", ""), os.environ.get("FAKE_HOST", "")
+here = os.path.dirname(os.path.abspath(sys.argv[0]))
+t0 = time.time()
+time.sleep(float(os.environ.get("FIO_SLEEP", "0")))
+calls = os.path.join(here, "fio-calls")
+k = len(open(calls).read()) if os.path.exists(calls) else 0
+open(calls, "a").write(".")
+model = "NVME" if "/nvme" in f else "SATA"
+if model == "NVME":
+    r = 20000 + 30000 * (depth >= 32)
+else:
+    r = 5000 + 4000 * (jobs >= 8)
+peak = os.environ.get("FIO_PEAK_" + model, "")
+if peak:
+    p = dict(kv.split("=") for kv in peak.split(","))
+    dd, jj = depth - float(p["iodepth"]), jobs - float(p["numjobs"])
+    r = 90000 - 50 * dd ** 2 - 1500 * jj ** 2 + 20 * (k % 5 - 2)
+r += 100 * (host == "h2")
+err = 1 if os.environ.get("FIO_FAIL_FILE") and \
+    os.environ["FIO_FAIL_FILE"] in f else 0
+if err:
+    r = 0
+def side(iops, mean_us):
+    st = lambda us: {"min": int(us * 500), "max": int(us * 3000),
+                     "mean": us * 1000.0, "stddev": us * 100.0, "N": 100}
+    clat = st(mean_us)
+    clat["percentile"] = {"50.000000": int(mean_us * 1000),
+                          "99.000000": int(mean_us * 3000)}
+    bw = iops * bs
+    return {"io_bytes": int(bw * 1024 * 30), "bw_bytes": int(bw * 1024),
+            "bw": int(bw), "iops": float(iops), "runtime": 30000,
+            "total_ios": int(iops * 30), "clat_ns": clat,
+            "lat_ns": st(mean_us + 2)}
+job = {"jobname": o.get("name", "fio"), "groupid": 0, "error": err,
+       "elapsed": 31, "read": side(r, 100 + depth),
+       "write": side(8000, 80 + jobs), "usr_cpu": 5.0, "sys_cpu": 20.0}
+print(json.dumps({"fio version": "fio-3.36", "timestamp": 1751880000,
+                  "jobs": [job]}, indent=2))
+open(os.path.join(here, "fio-log"), "a").write(
+    "%s %s %.4f %.4f\n" % (host, f, t0, time.time()))
+sys.exit(err)
+EOF
+    chmod +x "$FAKE_BIN/fio"
+    export PATH="$FAKE_BIN:$PATH"
+}
+
+# two hosts, each with a PM9A3 and an ST4000, in hosts.txt, ssh to them
+# faked, and stand_in_drive_fio as their fio
+drives_fleet() {
+    stand_in_drive_fio
+    install_fake_ssh
+    fake_host h1
+    fake_host h2
+    cat > hosts.txt <<'EOF'
+h1 drives=/srv/nvme0/qd-fio.dat,/srv/sata0/qd-fio.dat drive_model=PM9A3,ST4000 rack=r1
+h2 drives=/srv/nvme0/qd-fio.dat,/srv/sata0/qd-fio.dat drive_model=PM9A3,ST4000 rack=r1
+EOF
 }
 
 # dd and df on the "hosts" (the fake ssh runs them here), for qd doe
