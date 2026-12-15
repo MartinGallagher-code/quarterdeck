@@ -433,6 +433,39 @@ EOF
     fi
 }
 
+# A setting's spec is filed escaped, since provost 2.1.0's TSV reader drops
+# double quotes (QD-087).  Every form a store can hold reads back as the
+# same setting: escaped (this qd), plain JSON (rows filed before it), and
+# provost 2.1.0's quote-stripped one, which is the damage it guards against.
+t_a_kept_spec_reads_back_in_every_form() {
+    "$PY" - "$QD_DIR" <<'PYEOF' || fail "a spec did not read back as its setting"
+import sys
+sys.path.insert(0, sys.argv[1])
+from quarterdeck import doe
+
+
+class Host(object):
+    name, attrs = "a", {}
+
+    def token(self, plain=False):
+        return "a"
+
+
+for s in (doe.Setting("buf", "sysctl", key="net.core.rmem_max"),
+          doe.Setting("q", "command", get='printf "%s\\n" "$(cat q)"',
+                      put='echo "{value}" > q')):
+    filed = doe.setting_row("d", Host(), s, doe.KEPT, "1")[
+        doe.SETTING_COLUMNS.index("spec")]
+    assert '"' not in filed, filed
+    assert doe.spec_text(filed) == s.spec(), (filed, doe.spec_text(filed))
+    assert doe.spec_text(s.spec()) == s.spec()
+    got = doe.setting_from_row({"spec": doe.spec_text(filed)})
+    assert got.identity() == s.identity(), got.identity()
+    stripped = s.spec().replace('"', "")
+    assert doe.spec_text(stripped) == stripped
+PYEOF
+}
+
 run_test "each point sets, reads back and puts back"           t_each_point_sets_reads_back_and_puts_back
 run_test "a setting that does not take is not measured"        t_a_setting_that_does_not_take_is_not_measured
 run_test "a host whose settings cannot be read runs no point"  t_a_host_whose_settings_cannot_be_read_runs_no_point
@@ -446,6 +479,7 @@ run_test "a get/set command pair, and a held setting"          t_a_command_pair_
 run_test "init --from --vary sysctl:KEY=LOW..HIGH"             t_init_from_varies_a_sysctl
 run_test "optimize refuses a design that sets host settings"   t_optimize_refuses_a_design_that_sets_host_settings
 run_test "doe next carries the settings to its follow-up"     t_doe_next_carries_the_settings_on
+run_test "a kept spec reads back, escaped or not"             t_a_kept_spec_reads_back_in_every_form
 run_test "mutation: no put-back after a failed point fails"    t_mutation_without_the_failed_point_put_back_fails
 
 finish

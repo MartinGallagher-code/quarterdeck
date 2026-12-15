@@ -356,16 +356,29 @@ assert_eq() {
     [ "$1" = "$2" ] || _fail "expected '$2', got '$1'"
 }
 
+# Output as a failed assertion shows it: the whole of it up to 900 bytes,
+# else its first and last 450, since how a screen ended is often the
+# point (QD-087: doe_new's Ctrl-C case failed on CI with only its start
+# shown).
+_shown() {
+    if [ "$(printf '%s' "$1" | wc -c)" -le 900 ]; then
+        printf '%s' "$1"
+    else
+        printf '%s\n  [...]\n%s' "$(printf '%s' "$1" | head -c 450)" \
+            "$(printf '%s' "$1" | tail -c 450)"
+    fi
+}
+
 assert_contains() {
     case "$1" in
         *"$2"*) return 0 ;;
-        *) _fail "expected output to contain '$2'; got: $(printf '%s' "$1" | head -c 900)" ;;
+        *) _fail "expected output to contain '$2'; got: $(_shown "$1")" ;;
     esac
 }
 
 assert_not_contains() {
     case "$1" in
-        *"$2"*) _fail "expected output NOT to contain '$2'; got: $(printf '%s' "$1" | head -c 900)" ;;
+        *"$2"*) _fail "expected output NOT to contain '$2'; got: $(_shown "$1")" ;;
         *) return 0 ;;
     esac
 }

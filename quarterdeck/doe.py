@@ -993,6 +993,8 @@ def analyze(st, name, columns=None, agg="median", optimize=False, extra=(),
         rc, text = run_doe(args, cwd=work)
         if rc != 0:
             die("doe analyze failed (exit %d):\n%s" % (rc, text[-2000:]))
+        if report:
+            keep_report(out_dir, report)
         effects = {}
         for rname, _, _, _ in usable:
             safe = rname.replace("/", "_").replace(" ", "_")
@@ -2829,8 +2831,8 @@ def setting_row(design, host, s, event, held, found=None, detail=""):
     (FAILED); detail says what put it back (a failed point, the run's end,
     qd doe restore), and for FAILED why it was not."""
     return [design, storemod.now_iso(), host.name, host.token(plain=True),
-            storemod.join_attrs(host.attrs), s.name, s.spec(), event,
-            held, found or "", detail]
+            storemod.join_attrs(host.attrs), s.name,
+            storemod.escape(s.spec()), event, held, found or "", detail]
 
 
 def file_settings(st, prov, rows):
@@ -2854,10 +2856,36 @@ def keepable(value):
     return None
 
 
+def spec_text(raw):
+    """A qd.doe_settings row's spec as Setting.spec() writes it.  It is
+    filed escaped (setting_row): provost's TSV reader dropped double quotes
+    until 2.2.0, and PyPI's 2.1.0 still does, which left the JSON
+    unreadable and a design's settings with no way back (QD-087).  A row
+    filed before that is plain JSON, and reads as it is; an escaped one is
+    not JSON (\\x22 outside a string), so it is unescaped first.  Either
+    way the same setting gives the same text, so old and new rows of it
+    still match.  Neither -> the text as found, which setting_from_row
+    calls damaged."""
+    for text in (raw, storemod.unescape(raw)):
+        try:
+            spec = json.loads(text or "")
+        except ValueError:
+            continue
+        if isinstance(spec, dict):
+            return json.dumps(spec, sort_keys=True)
+    return raw or ""
+
+
 def setting_rows(st, design=None):
-    """qd.doe_settings rows (a design's, or every one), oldest first."""
-    return [dict(r) for r in st._read_own(SETTINGS)
-            if design is None or r.get("design") == design]
+    """qd.doe_settings rows (a design's, or every one), oldest first, each
+    spec as Setting.spec() gives it (spec_text)."""
+    rows = []
+    for r in st._read_own(SETTINGS):
+        if design is None or r.get("design") == design:
+            r = dict(r)
+            r["spec"] = spec_text(r.get("spec"))
+            rows.append(r)
+    return rows
 
 
 def setting_from_row(r):
@@ -2978,6 +3006,23 @@ def report_dir(st, name, column, where=None):
         die("cannot make the report directory %s: %s"
             % (path, getattr(exc, "strerror", None) or exc))
     return path
+
+
+def keep_report(out_dir, report):
+    """doe's HTML report, where qd keeps it.  doe wrote it in the config's
+    processed_directory, the report directory, until a release on 2026-12-15
+    put --results-dir first (doehelper 0.8.8): there it is in out_dir, a
+    scratch directory qd removes, so it is moved beside the plots, which
+    still go to the report directory.  Wherever doe put it, it ends in
+    report."""
+    src = os.path.join(out_dir, "report.html")
+    dst = os.path.join(report, "report.html")
+    if os.path.isfile(src) and not os.path.exists(dst):
+        try:
+            shutil.move(src, dst)
+        except (IOError, OSError) as exc:
+            die("cannot keep doe's report in %s: %s"
+                % (report, getattr(exc, "strerror", None) or exc))
 
 
 def report_files(path):
