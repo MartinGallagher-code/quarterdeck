@@ -134,8 +134,10 @@ class Api(object):
         return self.other(name), r
 
     def entry(self, ref):
+        """The entry REF names; a :TABLE after it is the table's, and
+        names the same entry (the Diff tab sends both sides so, QD-092)."""
         st, ref = self.store_for(ref or "latest")
-        return st.resolve(ref)
+        return st.resolve(split_ref(ref)[0])
 
     def table(self, ref, tname=None):
         st, ref = self.store_for(ref or "latest")

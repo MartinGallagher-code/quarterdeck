@@ -150,6 +150,13 @@ t_diff_defaults_to_the_last_same_run() {
     out="$(get '/api/diff?b=latest~1')"
     assert_contains "$out" "400"
     assert_contains "$out" "nothing earlier"
+    # both sides named with their table, as the page's Diff tab sends them
+    # once an entry is picked to compare against (QD-092)
+    out="$(get '/api/diff?a=latest~1:data&b=latest:data')"
+    assert_contains "$out" '"changed_total": 1'
+    assert_not_contains "$out" "no run or dataset"
+    out="$(get '/api/diff?b=latest:data')"
+    assert_contains "$out" '"changed_total": 1'
 }
 
 t_compare_is_the_terminal_s() {

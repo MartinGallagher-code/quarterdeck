@@ -319,7 +319,7 @@ for at, name, answers, command in plan:
     for h, a in got.items():
         assert a.status == "ok" and a.text or a.status != "ok", (answers, h)
 EOF
-    assert_contains "$(cat "$QD_DIR/pyproject.toml")" '"demo/*"'
+    assert_contains "$(cat "$QD_DIR/pyproject.toml")" '"quarterdeck.demo" = ["*"]'
     assert_contains "$(cat "$QD_DIR/MANIFEST.in")" "quarterdeck/demo"
 }
 

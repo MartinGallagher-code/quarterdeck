@@ -4,17 +4,20 @@
 [build-system]
 # 64, not 77, for the reason binnacle gives: the PEP 639 license string
 # needs setuptools>=77, which needs Python>=3.9, and this package
-# advertises 3.6.
+# advertises 3.6 (`pip install ./quarterdeck` from a clone builds it on
+# the Python it installs into).  So the license is not written as a
+# string, nor as the {text = ...} table setuptools stops accepting on
+# 2027-02-18 (QD-093): the classifier below says it, and LICENSE ships
+# in the wheel and the sdist whichever setuptools builds them.
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "quarterdeck"
-version = "0.59.2"
+version = "0.59.3"
 description = "Run commands across a fleet, keep every answer as a dataset, and read it back: statistics, diffs, a terminal explorer and a browser view"
 readme = "README.md"
 requires-python = ">=3.6"
-license = { text = "GPL-3.0-or-later" }
 authors = [{ name = "Martin J. Gallagher" }]
 maintainers = [{ name = "Martin J. Gallagher" }]
 keywords = [
@@ -84,7 +87,11 @@ qd = "quarterdeck.cli:main"
 quarterdeck = "quarterdeck.cli:main"
 
 [tool.setuptools]
-packages = ["quarterdeck"]
+# web/ (the page) and demo/ (qd demo's answers) hold no Python, but setuptools
+# counts any directory under a package as one, and warns that a later
+# release may leave out one it was not told of (QD-093): so they are named.
+packages = ["quarterdeck", "quarterdeck.web", "quarterdeck.demo"]
 
 [tool.setuptools.package-data]
-quarterdeck = ["web/*.html", "web/*.js", "web/*.css", "demo/*"]
+"quarterdeck.web" = ["*.html", "*.js", "*.css"]
+"quarterdeck.demo" = ["*"]
