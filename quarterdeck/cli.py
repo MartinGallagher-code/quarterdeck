@@ -32,7 +32,7 @@ Stores and output
   qd rm RUN... --yes | import PATH...  delete runs; output already on disk
   qd export RUN [--format F] | floor   CSV, JSON, HEC...; the floor plan
 Help
-  qd hints | doctor [HOST] | start | demo | help [VERB]
+  qd hints | doctor [HOST] | start | demo | help [VERB] | completion bash|zsh
 
 The core loop:
   qd run -s hosts.txt -- uname -r      every host, every answer, kept
@@ -6427,7 +6427,7 @@ def doe_next(args, st, doemod):
         die("doe gave no main effects for %s%s: %s doe analyze %s -c %s "
             "says why" % (rname, (" (%s)" % sel.words()) if sel else "",
                           PROG, screen, cols[0]))
-    best = doemod.best_levels(smatrix, eff, optimize)
+    best = doemod.best_levels(smatrix, eff, optimize, allr[0][3])
     picked = [f.strip() for f in (args.factors or "").split(",")
               if f.strip()]
     varied, held, said = doemod.choose(cfg, eff, best, picked)
@@ -8786,6 +8786,8 @@ HINTS = [
     ("Help", "New to qd? Somewhere to try it, no fleet needed",
      "qd demo   (then docs/getting-started.md: ten minutes, a question a step)"),
     ("Help", "Can this machine drive the toolchain?", "qd doctor"),
+    ("Help", "Tab to complete verbs, flags, runs and columns",
+     'eval "$(qd completion bash)"   (in ~/.bashrc; zsh: ~/.zshrc)'),
 ]
 
 
@@ -10024,6 +10026,11 @@ def build_parser():
     sp = verb("start", "the start card: the few commands to begin with, "
               "as bare qd prints it (qd --help: every command)")
     sp.set_defaults(fn=cmd_start)
+    sp = verb("completion", "print tab completion for a shell, to eval "
+              "from its rc file: eval \"$(qd completion bash)\" in "
+              "~/.bashrc, or zsh in ~/.zshrc")
+    sp.add_argument("shell", choices=["bash", "zsh"])
+    sp.set_defaults(fn=cmd_completion)
     sp = verb("help", "every verb and every flag; with VERB, that verb's "
               "help, as qd VERB --help prints it; qd help basics: the "
               "start card")
@@ -10079,6 +10086,12 @@ def glue_sort(argv):
     return out
 
 
+def cmd_completion(args):
+    from . import complete
+    sys.stdout.write(complete.script(args.shell))
+    return 0
+
+
 def main(argv=None):
     _stdio_safe()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -10092,6 +10105,10 @@ def main(argv=None):
         i = argv.index("--")
         argv, tail = argv[:i], argv[i + 1:]
     parser, sub = build_parser()
+    if argv and argv[0] == "__complete":
+        # what the completion script asks for (QD-097): never an error
+        from . import complete
+        return complete.main(argv[1:], parser, sub)
     if not argv:
         # bare qd: the start card; qd --help, the full one (QD-058)
         sys.stdout.write(START)

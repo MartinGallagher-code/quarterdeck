@@ -5,6 +5,46 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.60.0 — 2026-12-15
+
+### Added
+
+- Tab completion for bash and zsh (QD-097). `qd completion bash` (or
+  `zsh`) prints a script; add `eval "$(qd completion bash)"` to
+  `~/.bashrc`, or the zsh one to `~/.zshrc`. Tab then completes:
+  - verbs and subcommands (`qd store use`, `qd doe plan`, ...);
+  - each verb's options, and their choices (`--method mad`);
+  - store names, after `--store`, after `qd store use|rm|rename|export`,
+    and after `REF@`;
+  - run references where a verb takes a RUN: `latest`, `latest~1`, the
+    run names and the run ids;
+  - that run's columns where it takes a COL, at the end of a comma list
+    too (`-c host,ra` becomes `-c host,rack`).
+
+  Every word comes from qd's own argument parser, so completion keeps up
+  with the verbs by itself. It never completes the command after `--`,
+  which is the shell's to complete. It reads a remote store's copy as it
+  is, without fetching, and it writes nothing to the terminal. A Tab takes
+  about as long as `qd --version`. README.md, docs/getting-started.md,
+  `qd --help` and `qd hints` say how to turn it on.
+
+### Tests
+
+- `tests/test_completion.sh`: each kind of word; nothing after `--` or
+  from nonsense, and nothing on stderr; the scripts through bash, through
+  bash with the bash-completion package, and through zsh, where they are
+  installed; and a real Tab at an interactive bash prompt on a terminal.
+
+### Fixed
+
+- `qd doe analyze` and `qd doe next` name the better level of a two-level
+  factor from the points' own means (QD-098). doe 0.9 changed which of a
+  text factor's levels its effect is measured from (the config's order,
+  where 0.8 took them by name), so reading the sign alone named the worse
+  level of `rw` or `ioengine` with doehelper 0.9.1; the order is no
+  longer assumed. The command tables in the README and docs/getting-started.md list
+  `completion`.
+
 ## 0.59.5 — 2026-12-15
 
 ### Fixed
