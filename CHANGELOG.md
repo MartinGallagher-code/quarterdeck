@@ -5,7 +5,7 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
-## 0.60.1 — 2026-12-15
+## 0.60.2 — 2026-12-15
 
 ### Added
 
@@ -24,6 +24,22 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 - `tests/test_help.sh`'s copy of the pages for the link check takes
   `CLA.md` and `CONTRIBUTING.md` too, which the README and
   docs/contributing.md now link.
+
+## 0.60.1 — 2026-12-15
+
+### Fixed
+
+- `--push FILE` (and whatever else copies a file to the hosts) now
+  reaches a host whose sshd offers no SFTP (QD-099). OpenSSH 9's
+  `scp` copies over SFTP, so on such a host every push failed with
+  "Connection closed" and the host was called unreachable. qd now tries
+  `scp -O`, the old protocol, when the SFTP copy is refused, and a copy
+  that fails both ways is a failed push with both reasons, never
+  "unreachable". docs/running.md: "A host with no SFTP".
+
+### Tests
+
+- tests/test_ssh.sh: a real sshd with no `Subsystem sftp` takes a push.
 
 ## 0.60.0 — 2026-12-15
 

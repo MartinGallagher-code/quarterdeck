@@ -433,6 +433,15 @@ class Reuse(object):
                 pass
 
 
+def sftp_refused(err):
+    """scp failed the way OpenSSH 9's does when the host's sshd has no SFTP
+    subsystem: the connection closed, or (without -q) the subsystem
+    request refused (QD-098)."""
+    low = (err or "").lower()
+    return "subsystem request failed" in low or \
+        low.rstrip().endswith("connection closed")
+
+
 class Runner(object):
     """The ssh launcher: one ssh per host, scp for pushed files.  The
     others (quarterdeck/launch.py: srun, pdsh, clush, local) are subclasses
@@ -793,7 +802,11 @@ class Runner(object):
             return rc, err
         if host.name not in self._made:
             self._made[host.name] = "qd-made-parent" in out
-        return self._copy(host, files)
+        rc, err = self._copy(host, files)
+        # ssh made the directory, so the host answered: whatever the copy
+        # exits with (scp's 255 among it) is a failed push, never a host
+        # that is unreachable (QD-098)
+        return (1 if rc == 255 else rc), err
 
     def mkdir_command(self):
         """The shell that makes this run's directory on a host, or finds
@@ -825,6 +838,21 @@ class Runner(object):
         argv += ["-q"] + list(files) + ["%s:%s/" % (self.scp_target(host),
                                                     self.work_dir)]
         rc, _, err = self._exec(argv, max(60, self.timeout))
+        if rc != 0 and sftp_refused(err) and "-O" not in self.scp:
+            # OpenSSH 9's scp copies over SFTP, and a host whose sshd
+            # offers no SFTP closes the connection; scp -O copies the old
+            # way, which every sshd takes (QD-098)
+            rc2, _, err2 = self._exec(argv[:1] + ["-O"] + argv[1:],
+                                      max(60, self.timeout))
+            if rc2 == 0:
+                rc, err = 0, ""
+            else:
+                # qd's line first: a row's error column is its first line
+                err = ("qd: scp could not copy over SFTP (this host's sshd "
+                       "may offer none), nor with scp -O, the old way\n"
+                       "over SFTP: %s\nwith -O: %s" % (
+                           (err or "").strip() or "exit %d" % rc,
+                           (err2 or "").strip() or "exit %d" % rc2))
         if rc != 0:
             return rc, err
         names = " ".join(shlex.quote("%s/%s" % (self.work_dir,

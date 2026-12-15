@@ -376,7 +376,7 @@ Host jumped
 EOF
 }
 
-# start_sshd [cert|home]: an sshd of this case's own on a free loopback
+# start_sshd [cert|home|nosftp]: an sshd of this case's own on a free loopback
 # port, as this user, logging every login to $SSHD_DIR/sshd.log, and
 # client_cfg's config for it.  With cert, it trusts a CA's certificates and
 # no plain key at all, and the client offers a certificate that CA signed.
@@ -385,6 +385,7 @@ EOF
 start_sshd() {
     SSHD_DIR="$TEST_TMPDIR/sshd"
     local d="$SSHD_DIR" auth cert_line="" ca_line="" me env_line=""
+    local sftp_line="Subsystem sftp internal-sftp"
     me="$(id -un)"
     mkdir -p "$d"
     ssh-keygen -q -t ed25519 -N '' -f "$d/host_key"
@@ -395,6 +396,12 @@ start_sshd() {
         auth="AuthorizedKeysFile none"
         ca_line="TrustedUserCAKeys $d/ca.pub"
         cert_line="CertificateFile $d/user_key-cert.pub"
+    elif [ "${1:-}" = nosftp ]; then
+        # an sshd that offers no SFTP, as hardened ones do: OpenSSH 9's
+        # scp copies over SFTP, and is closed out (QD-098)
+        cp "$d/user_key.pub" "$d/authorized_keys"
+        auth="AuthorizedKeysFile $d/authorized_keys"
+        sftp_line=""
     elif [ "${1:-}" = home ]; then
         mkdir -p "$d/home"
         printf 'environment="HOME=%s" %s\n' "$d/home" \
@@ -420,7 +427,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 LogLevel DEBUG1
-Subsystem sftp internal-sftp
+$sftp_line
 EOF
     SSHD_CERT_LINE="$cert_line"
     client_cfg accept-new
@@ -463,6 +470,29 @@ t_real_proxyjump_through_a_bastion() {
     out="$(qd doctor jumped --ssh-config "$cfg")"
     assert_contains "$out" "its batchmode"
     assert_not_contains "$out" "the hop can stop at a password"
+}
+
+t_real_a_host_without_sftp_takes_scp_dash_o() {
+    # QD-098: a host whose sshd offers no SFTP was "unreachable" to every
+    # --push and --script, though ssh reached it
+    start_sshd nosftp
+    push_tool
+    cfg="$SSHD_DIR/ssh.cfg"
+    qd run --ssh-config "$cfg" -S direct --push tool.sh \
+        --remote-dir "$TEST_TMPDIR/rd" --no-store -- ./tool.sh > out
+    assert_contains "$(cat out)" "ran-on-"
+    # SFTP was asked for and refused, and the old way carried it
+    assert_contains "$(cat "$SSHD_DIR/sshd.log")" "subsystem request for sftp"
+    # a copy that fails both ways: a failed push, said first, never a
+    # host that is unreachable
+    printf '#!/bin/sh\necho "scp: Connection closed" >&2\nexit 255\n' > badscp
+    chmod +x badscp
+    qd_rc run --ssh-config "$cfg" --scp "$PWD/badscp" -S direct --push tool.sh \
+        --remote-dir "$TEST_TMPDIR/rd" --no-store -- ./tool.sh > out
+    assert_status "$QD_RC" 1
+    assert_contains "$(cat out)" "push-failed"
+    assert_contains "$(cat out)" "qd: scp could not copy over SFTP"
+    assert_not_contains "$(cat out)" "unreachable"
 }
 
 t_real_reuse_logs_in_once_per_host() {
@@ -605,6 +635,7 @@ run_test "doctor alone asks ssh nothing"                 t_doctor_without_a_host
 why="$(sshd_why_not)"
 for c in "real sshd: ProxyJump through a bastion:t_real_proxyjump_through_a_bastion" \
          "real sshd: --reuse logs in once a host:t_real_reuse_logs_in_once_per_host" \
+         "real sshd: no SFTP, so scp -O:t_real_a_host_without_sftp_takes_scp_dash_o" \
          "real sshd: a master opened first carries a run:t_real_a_master_opened_first_carries_the_run" \
          "real sshd: a certificate login:t_real_certificate_login" \
          "real sshd: a login shell's greeting is cut:t_real_a_login_shells_greeting_is_cut"; do

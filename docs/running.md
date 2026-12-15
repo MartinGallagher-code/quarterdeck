@@ -509,6 +509,13 @@ ssh will do for a host before anything runs.
 | `--reuse` (`QD_SSH_REUSE=1`) | one ssh login per host for the whole command (below) |
 | `qd doctor HOST` | what qd's ssh resolves for HOST (`ssh -G`, which reads the config and contacts nothing): user, port, the bastion and the bastion's own settings, the certificate and the dates it is valid, the identity files that exist, Kerberos and whether a ticket is held, a master and whether it is open, BatchMode. `--ssh-config`, `--user` and `--ssh` as for `qd run` |
 
+**A host with no SFTP.** OpenSSH 9's `scp` copies over SFTP, and a
+hardened sshd may offer none (no `Subsystem sftp` in its `sshd_config`),
+which closes the copy. When a `--push` or `--script` copy fails that way,
+qd tries once more with `scp -O`, the old protocol, and carries on; if
+that fails too, the host is reported `push-failed` with both reasons,
+never unreachable, since ssh reached it.
+
 **`BatchMode=yes` means nothing can be typed.** No password, passphrase,
 one-time code or "are you sure?" about a host key: anything that would
 ask fails that host instead, reported unreachable with ssh's reason. That
