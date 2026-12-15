@@ -36,7 +36,7 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
 
-usage() { sed -n '5,25p' run_tests.sh | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '/^# run_tests.sh --/,/^# or with no provost/p' run_tests.sh | sed 's/^# \{0,1\}//'; }
 
 # Each suite's seconds, measured: they set the order the suites start in,
 # the longest first, so the longest is not left to begin last, and how
