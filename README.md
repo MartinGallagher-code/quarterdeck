@@ -160,7 +160,7 @@ ones first.
 | Judge and report | `check`, `report`, `peers`, `baseline` |
 | Larger jobs | `split`, `campaign`, `doe`, `join` |
 | Stores and output | `store`, `rm`, `import`, `export`, `floor` |
-| Help | `hints`, `doctor`, `start`, `demo`, `help` |
+| Help | `hints`, `doctor`, `start`, `demo`, `help`, `completion` |
 
 `qd hints` maps questions to commands: first the five beginner commands,
 under the start card's Getting started, then the rest under the same

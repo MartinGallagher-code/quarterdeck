@@ -6427,7 +6427,7 @@ def doe_next(args, st, doemod):
         die("doe gave no main effects for %s%s: %s doe analyze %s -c %s "
             "says why" % (rname, (" (%s)" % sel.words()) if sel else "",
                           PROG, screen, cols[0]))
-    best = doemod.best_levels(smatrix, eff, optimize)
+    best = doemod.best_levels(smatrix, eff, optimize, allr[0][3])
     picked = [f.strip() for f in (args.factors or "").split(",")
               if f.strip()]
     varied, held, said = doemod.choose(cfg, eff, best, picked)

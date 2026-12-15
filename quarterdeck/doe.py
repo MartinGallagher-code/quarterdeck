@@ -880,28 +880,48 @@ def big_factors(effects):
 
 
 def level_key(x):
-    """doe's order of a factor's levels: numbers by value, then the rest
-    by name.  A positive main effect is the second level's mean over the
-    first's."""
+    """Numbers by value, then the rest by name: the order a factor's two
+    levels are taken in when the points say nothing of which is better."""
     try:
         return (0, float(x), "")
     except ValueError:
         return (1, 0.0, x)
 
 
-def best_levels(matrix, effects, optimize):
-    """{factor: the level doe's effect says is better for this response}."""
-    lv = {}
-    for _, _, levels in points(matrix):
+def best_levels(matrix, effects, optimize, resp=None):
+    """{factor: the better of its two levels for this response}.
+
+    doe's effect is one level's mean less the other's, but which level is
+    "the second" has changed between doe's releases (0.9 takes a
+    categorical factor's text levels in the config's order, where 0.8
+    took them by name), so its sign alone cannot say which level is
+    better.  The points can: resp, [(run_id, value or None, n)] as
+    responses() gives them, is the same numbers doe was given, and the
+    better level is the one whose points' mean is better.  Without resp,
+    or where both levels' means are equal, the sign is read with the
+    levels in level_key's order."""
+    lv, at = {}, {}
+    for rid, _, levels in points(matrix):
         for f, v in levels:
             lv.setdefault(f, set()).add(v)
+            at.setdefault(f, {})[rid] = v
+    got = dict((r[0], r[1]) for r in resp or () if r[1] is not None)
     out = {}
     for f, eff, _ in effects:
         ls = sorted(lv.get(f, ()), key=level_key)
         if len(ls) != 2 or not eff:
             continue
-        higher = ls[1] if eff > 0 else ls[0]
-        lower = ls[0] if eff > 0 else ls[1]
+        sums = dict((l, [0.0, 0]) for l in ls)
+        for rid, v in at.get(f, {}).items():
+            if rid in got:
+                sums[v][0] += got[rid]
+                sums[v][1] += 1
+        means = [sums[l][0] / sums[l][1] if sums[l][1] else None for l in ls]
+        if None not in means and means[0] != means[1]:
+            up = means[1] > means[0]
+        else:
+            up = eff > 0
+        higher, lower = (ls[1], ls[0]) if up else (ls[0], ls[1])
         out[f] = higher if optimize != "minimize" else lower
     return out
 
@@ -1042,7 +1062,7 @@ def ranking_lines(allr, effects, matrix, width=80, indent="  "):
             put(first, "doe gave no main effects")
             continue
         big = big_factors(eff)
-        best = best_levels(matrix, eff, o)
+        best = best_levels(matrix, eff, o, resp)
         put(first, "big: " + ", ".join(
             "%s %.0f%%%s" % (f, p, (" (%s %s)" % (
                 "max" if o != "minimize" else "min", best[f]))

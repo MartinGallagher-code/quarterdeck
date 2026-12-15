@@ -35,6 +35,16 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
   bash with the bash-completion package, and through zsh, where they are
   installed; and a real Tab at an interactive bash prompt on a terminal.
 
+### Fixed
+
+- `qd doe analyze` and `qd doe next` name the better level of a two-level
+  factor from the points' own means (QD-098). doe 0.9 changed which of a
+  text factor's levels its effect is measured from (the config's order,
+  where 0.8 took them by name), so reading the sign alone named the worse
+  level of `rw` or `ioengine` with doehelper 0.9.1; the order is no
+  longer assumed. The command tables in the README and docs/getting-started.md list
+  `completion`.
+
 ## 0.59.5 — 2026-12-15
 
 ### Fixed
