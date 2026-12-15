@@ -8,6 +8,10 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 The test suite, what CI runs, and how to work on qd itself. Part of
 [the manual](README.md).
 
+A pull request also needs its author's agreement to the
+[contributor licence agreement](../CLA.md), as
+[CONTRIBUTING.md](../CONTRIBUTING.md) says.
+
 ## Tests
 
 ```bash

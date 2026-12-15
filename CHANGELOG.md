@@ -5,6 +5,20 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.6 — 2026-12-15
+
+### Added
+
+- `CLA.md`, a contributor licence agreement (QD-096): contributors keep
+  their copyright and license their work to the maintainer under any
+  terms, so a contribution can be offered under commercial licences as
+  well as GPL-3.0-or-later. It is shared_tools' `templates/CLA.md`, copied
+  unchanged (ST-042); only the owner, Claude and dependabot have
+  contributed so far. A new `CONTRIBUTING.md` and
+  `.github/pull_request_template.md` ask each contributor to agree to it;
+  the README's new "Contributing" section and docs/contributing.md link
+  them, and the sdist ships `CLA.md` and `CONTRIBUTING.md` (`MANIFEST.in`).
+
 ## 0.59.5 — 2026-12-15
 
 ### Fixed
