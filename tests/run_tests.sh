@@ -11,9 +11,11 @@
 #   -j N         run N suites at a time (QD_TEST_JOBS=N does the same); the
 #                default is this machine's core count.  Each suite's output
 #                is kept until that suite ends and then printed whole, in
-#                name order, so two suites never interleave.  -j 1 is the
-#                serial run, each suite's output as it comes, and so is
-#                naming one suite.
+#                name order, so two suites never interleave; every five
+#                quiet minutes (QD_TEST_QUIET=SECONDS) it names the suites
+#                still running, and, stopped, prints their output so far.
+#                -j 1 is the serial run, each suite's output as it comes,
+#                and so is naming one suite.
 #   --shard K/N  run share K of N of the suites, as CI does on N runners.
 #                The suites are dealt by their seconds in TIMES below, the
 #                longest first, each to the share with the fewest seconds so
@@ -44,7 +46,7 @@ usage() { sed -n '5,25p' run_tests.sh | sed 's/^# \{0,1\}//'; }
 # as QD-024 first measured them: each suite's seconds in each kind of job
 # that runs the suite, its parts added up, then the mean of the kinds.
 # Since QD-076 there are four: Python 3.9, 3.13 and 3.6, from
-# quarterdeck#81's run, and provost 2.1.0, which runs on main only, from
+# quarterdeck#81's run, and provost 2.1.0 (on main only until QD-094), from
 # main's run at 0.52.1, with the three suites QD-079 lengthened (fio_study
 # 1.77, doe_fio 1.46, doe_next 1.09 times, as they grew in the other
 # three) scaled to match.  The figures before (quarterdeck#77's run, then
@@ -58,7 +60,7 @@ usage() { sed -n '5,25p' run_tests.sh | sed 's/^# \{0,1\}//'; }
 # would have taken about 15.
 # doe_from (QD-080) is quarterdeck#82's run, 85 to 89 s in 3.9, 3.13
 # and 3.6, scaled by doe_check's figure over its seconds in that run
-# for provost 2.1.0, which runs on main only.
+# for provost 2.1.0.
 # doe_settings (QD-081) is doe_from's figure scaled by the two suites'
 # seconds in one local check.sh run (159 and 176 s against 80 and 107).
 # A run's last line, `seconds:`, gives every suite's, to measure them
@@ -306,19 +308,35 @@ order=()
 pid=()
 state=()
 secs=()
+began=()
 for i in $(by_time); do order+=("$i"); done
 for i in "${!files[@]}"; do state[i]=0; done
 
 start_suite() {
     local i=$1
+    began[i]=$SECONDS
     (
-        SECONDS=0
         QD_TEST_PART="${part[$i]}" bash "${files[$i]}" < /dev/null > "$out/$i.out" 2>&1
-        echo "$? $SECONDS" > "$out/$i.rc.part"
+        echo "$? $((SECONDS - began[i]))" > "$out/$i.rc.part"
         mv "$out/$i.rc.part" "$out/$i.rc"
     ) &
     pid[i]=$!
     state[i]=1
+}
+
+# The suites still running, each with its seconds so far: said every
+# QUIET seconds nothing is printed, and when the run is stopped, because a
+# suite's output is printed only once it ends, in name order, and a job
+# killed at its time limit would otherwise never say which suite it was
+# waiting on (QD-094).
+quiet="${QD_TEST_QUIET:-300}"
+said=0
+running_now() {
+    local i
+    for i in "${!files[@]}"; do
+        [ "${state[$i]}" = 1 ] || continue
+        echo "  ${label[$i]} ($((SECONDS - began[i])) s)"
+    done
 }
 
 # A suite's subshell, the suite, its case and whatever that case started
@@ -335,6 +353,15 @@ tree() {
 stop() {
     trap '' INT TERM
     local i
+    echo
+    echo "stopped after $SECONDS s; still running:"
+    running_now
+    for i in "${!files[@]}"; do
+        [ "${state[$i]}" = 1 ] || continue
+        echo
+        echo "${label[$i]} (so far)"
+        tail -n 40 "$out/$i.out"
+    done
     for i in "${!files[@]}"; do
         [ "${state[$i]}" = 1 ] || continue
         # shellcheck disable=SC2046  # one pid per word
@@ -384,7 +411,14 @@ while [ "$printed" -lt "$n" ]; do
         echo
         printed=$((printed + 1))
         moved=1
+        said=$SECONDS
     done
+    if [ "$running" -gt 0 ] && [ $((SECONDS - said)) -ge "$quiet" ]; then
+        echo "still running after $SECONDS s:"
+        running_now
+        echo
+        said=$SECONDS
+    fi
     [ "$moved" = 1 ] || sleep 0.2
 done
 

@@ -74,7 +74,7 @@ The machine qd runs on (the one you drive the fleet from):
 | | Needs | Tested in CI |
 |---|---|---|
 | **qd** | Python 3.6 or later, standard library only | Python 3.6 (in a container), 3.9, 3.12 and 3.13 |
-| **provost**, which keeps everything (required to file; `--no-store` runs without it) | 2.1.0 or later; provost itself needs Python 3.8. 2.28.0 or later files a small run in under half the time, and adds `provost store check` | 2.1.0 on every push to `main`, and PyPI's newest on every pull request |
+| **provost**, which keeps everything (required to file; `--no-store` runs without it) | 2.1.0 or later; provost itself needs Python 3.8. 2.28.0 or later files a small run in under half the time, and adds `provost store check` | 2.1.0 and PyPI's newest, on every pull request and every push to `main` |
 | **binnacle**, the probes' instruments and campaigns' `muster` (optional) | Python 3.6 or later | PyPI's newest |
 | **doe**, for `qd doe` (optional; `pip install doehelper`) | Python 3.9 or later, with numpy, scipy, pandas and matplotlib | PyPI's newest, on 3.12 and 3.13; the 3.6 and 3.9 jobs use a stand-in |
 | **Operating system** | Linux or macOS, with OpenSSH's `ssh` and `scp` | Linux |

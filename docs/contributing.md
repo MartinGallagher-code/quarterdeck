@@ -54,21 +54,20 @@ is there.
 
 ### What CI runs
 
-On every pull request and every push to `main` (`.github/workflows/ci.yml`),
-except where it says `main` only:
+On every pull request and every push to `main` (`.github/workflows/ci.yml`):
 
 | Job | Runs | Runners |
 |---|---|---|
 | test (python 3.9 and 3.13) | the whole suite, PyPI's newest provost (`batch`), binnacle, and doe on 3.13; on 3.13 every store a case leaves must pass `provost store check` (`QD_STORE_CHECK=require`) and the SHA-256 cases are required (`QD_TEST_SHA256=require`) | 3 each, `--shard 1/3` to `3/3` |
 | Python 3.6 compatibility | vermin and the compile check, then the whole suite under a real Python 3.6 in a container, provost's bundle | 3 |
-| test (provost 2.1.0) | the whole suite, one capture at a time; pushes to `main` only | 3 |
+| test (provost 2.1.0) | the whole suite, one capture at a time | 3 |
 | ssh (a real sshd on loopback) | `test_ssh.sh` with openssh-server installed and `QD_TEST_SSHD=require`: a bastion, `--reuse`, a master opened first, a certificate, a `~/.bashrc` that prints | 1 |
 | version, web page syntax, shellcheck and the shard check, REUSE, build the wheel | once each | 1 each |
 
 A newer push to a pull request cancels that pull request's run still in
 progress; a push to `main` is never cancelled, so the version check on
 every push to `main` always runs. Every job has a time limit well above
-its usual time (15 minutes for a share of the suite, 25 on provost 2.1.0,
+its usual time (15 minutes for a share of the suite, 35 on provost 2.1.0,
 which files one capture at a time), so a case that hangs fails its job
 within minutes, not GitHub's six hours.
 
@@ -144,7 +143,7 @@ CI's order, and ends with a summary:
 A check whose tool is missing is skipped and named in the summary, never
 failed. `--quick` leaves out the two slow ones (the suites and the wheel).
 What only CI does: the suite under a real Python 3.6 (in a container),
-under 3.9 and 3.13, under PyPI's provost 2.1.0 on pushes to `main`
+under 3.9 and 3.13, under PyPI's provost 2.1.0
 (`pip install "provost==2.1.0"` into a second venv and point `QD_PROVOST`
 at it to try it here), the installed wheel's smoke test, and, on 3.13, the
 suite with `QD_STORE_CHECK=require`: every store a case leaves must pass
@@ -211,7 +210,7 @@ does not have.
 **Before publishing**, on `main` as it will be tagged:
 
 1. **CI is green on `main`'s last push**, every job, including the
-   provost 2.1.0 jobs that run on pushes to `main` only.
+   provost 2.1.0 jobs.
 2. **The version** in `quarterdeck/__init__.py`, `pyproject.toml` and
    the top of `CHANGELOG.md` is the one to be tagged
    (`bash tests/check_version.sh`). Its CHANGELOG section says what a

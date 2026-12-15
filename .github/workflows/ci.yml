@@ -153,13 +153,12 @@ jobs:
     # time, strips quotes inside TSV cells, and drops nested JSON keys where
     # there is no jq.  The jobs above take PyPI's newest provost, so this
     # one keeps the oldest qd supports under the whole suite.  The slowest
-    # jobs, so they run on pushes to main only, not on every push to a pull
-    # request (QD-076): a break only provost 2.1.0 shows is found after the
-    # merge, on main's own run.
+    # jobs.  QD-076 ran them on pushes to main only; QD-087's break went
+    # green on its pull request and red on main, so they run on pull
+    # requests too (QD-094).  A newer push cancels a pull request's run.
     name: test (provost 2.1.0, one capture at a time, ${{ matrix.shard }}/3)
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     strategy:
       fail-fast: false

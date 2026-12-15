@@ -5,6 +5,29 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.4 — 2026-12-15
+
+### Changed
+
+- CI runs the provost 2.1.0 job (the whole suite, one capture at a time)
+  on pull requests too, not only on pushes to `main` (QD-094). QD-087's
+  break passed its pull request and failed on `main`, because only
+  `main` ran the oldest provost qd supports. CLAUDE.md,
+  docs/contributing.md and docs/compatibility.md say so.
+- Its time limit is 35 minutes, not 25: its third share took 22 to 23
+  of the 25, and its shards were cancelled at the limit on five of
+  `main`'s last eight runs.
+
+### Tests
+
+- `tests/run_tests.sh`, running suites side by side, prints each suite
+  only once it ends, in name order, so a job killed at its time limit
+  never said which suite it was waiting on. It now says which suites are
+  still running, and for how long, every five quiet minutes
+  (`QD_TEST_QUIET=SECONDS` for another interval). When it is stopped, it
+  also prints each one's output so far, before stopping them. A new case
+  in `tests/test_runner.sh` fails without this.
+
 ## 0.59.3 — 2026-12-15
 
 Two things the release checklist found on 0.59.2, before it reached PyPI:

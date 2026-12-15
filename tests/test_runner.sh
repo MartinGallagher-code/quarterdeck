@@ -267,6 +267,49 @@ t_the_runner_otherwise_runs_as_before() {
     assert_contains "$OUT" "Exit status: 0"
 }
 
+t_a_suite_still_running_is_named() {
+    # QD-094: a job killed at its time limit said nothing of the suite it
+    # was waiting on, whose output is printed only once it ends
+    fake_tree fast slow
+    cat > t/test_slow.sh <<'EOF2'
+echo "  slow: started"
+echo $$ > slow.pid
+sleep 60
+EOF2
+    local p i
+    (cd t && QD_TEST_QUIET=1 QD_PROVOST="$FAKE_BIN/provost" exec bash run_tests.sh -j 2 > ../out.txt 2>&1) &
+    p=$!
+    for i in $(seq 1 100); do
+        grep -q "still running after" out.txt 2> /dev/null && break
+        sleep 0.1
+    done
+    kill -TERM "$p"
+    set +e
+    wait "$p"
+    RC=$?
+    set -e
+    OUT="$(cat out.txt)"
+    assert_status "$RC" 143
+    # every QUIET seconds: the suites still running, and for how long
+    assert_contains "$OUT" "still running after "
+    assert_contains "$OUT" "  slow ("
+    # the suite that ended is printed whole, as ever
+    assert_contains "$OUT" "  fast: last line"
+    # stopped: which suite it was waiting on, and its output so far
+    assert_contains "$OUT" "stopped after "
+    assert_contains "$OUT" "slow (so far)
+  slow: started"
+    assert_contains "$OUT" "interrupted"
+    # and nothing left running (a zombie not yet reaped has ended)
+    local st
+    for i in $(seq 1 50); do
+        st=$(ps -o stat= -p "$(cat t/slow.pid)" 2> /dev/null || true)
+        case "$st" in ""|Z*) break ;; esac
+        sleep 0.1
+    done
+    case "$st" in ""|Z*) ;; *) fail "the stopped suite is still running: $st" ;; esac
+}
+
 t_check_shards_fails_a_gap_or_a_suite_in_two() {
     fake_tree a b c d e
     cat > wf.yml <<'EOF'
@@ -398,6 +441,7 @@ run_test "a split suite runs each case once"           t_a_split_suite_runs_each
 run_test "a failing suite fails its share, whole"       t_a_failing_suite_fails_its_share_and_shows_whole
 run_test "more shares than suites: nothing, and 0"      t_more_shares_than_suites_runs_nothing_and_passes
 run_test "the runner otherwise runs as before"          t_the_runner_otherwise_runs_as_before
+run_test "a suite still running is named"            t_a_suite_still_running_is_named
 run_test "check_shards fails a gap or a suite in two"   t_check_shards_fails_a_gap_or_a_suite_in_two
 run_test "a fixture is made once, and copied"         t_a_fixture_is_made_once_and_copied
 finish
