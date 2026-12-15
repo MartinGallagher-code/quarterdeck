@@ -9,8 +9,9 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 What it takes to call qd a product, written down: what stays stable, what
 qd can change on a host and keeps, how to report a vulnerability, and how
-a release is checked before it reaches PyPI (QD-088, QD-089, QD-090).
-Patch: docs and CI only; nothing qd does has changed.
+a release is checked before it reaches PyPI (QD-088, QD-089, QD-090);
+and a test that failed on `main` only by how it was started (QD-091).
+Patch: docs, tests and CI only; nothing qd does has changed.
 
 ### Added
 - **`SECURITY.md`**: which release gets fixes, how to report a
@@ -47,6 +48,14 @@ Patch: docs and CI only; nothing qd does has changed.
 ### Tests
 - `help`'s link-check cases copy `SECURITY.md` into their tree beside
   the README, which now links to it.
+- **`doe_new`'s Ctrl-C case no longer depends on how its suite was
+  started** (QD-091). It failed on `main`'s provost 2.1.0 job, and
+  0.59.1's fuller assertion output showed why: the Ctrl-C it sent was
+  lost, and the Ctrl-D after it was read as the input ending. A Python
+  started with SIGINT ignored, as a suite can be, never raises
+  KeyboardInterrupt. The test now starts qd with SIGINT reset, as the
+  other Ctrl-C tests already did. It passes when run with SIGINT
+  ignored, and failed that way before.
 
 ## 0.59.1 — 2026-12-15
 

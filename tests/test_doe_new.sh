@@ -59,8 +59,13 @@ rest = sys.argv[3:]
 i = rest.index("--")
 answers, argv = rest[:i], rest[i + 1:]
 master, slave = pty.openpty()
+# SIGINT as a terminal's shell leaves it: a suite run in the background
+# starts with it ignored, and Python then never raises KeyboardInterrupt,
+# so the ^C below was lost and read as the input ending (QD-087)
 p = subprocess.Popen([py, qd, "doe", os.environ.get("WIZ_VERB", "new")] + argv,
-                     stdin=slave, stdout=slave, stderr=slave)
+                     stdin=slave, stdout=slave, stderr=slave,
+                     preexec_fn=lambda: signal.signal(
+                         signal.SIGINT, signal.SIG_DFL))
 os.close(slave)
 out, sent, end, last = b"", 0, time.time() + 120, time.time()
 while time.time() < end:
