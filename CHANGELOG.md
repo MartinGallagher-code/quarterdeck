@@ -5,6 +5,59 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.4 — 2026-12-15
+
+### Changed
+
+- CI runs the provost 2.1.0 job (the whole suite, one capture at a time)
+  on pull requests too, not only on pushes to `main` (QD-094). QD-087's
+  break passed its pull request and failed on `main`, because only
+  `main` ran the oldest provost qd supports. CLAUDE.md,
+  docs/contributing.md and docs/compatibility.md say so.
+- Its time limit is 35 minutes, not 25: its third share took 22 to 23
+  of the 25, and its shards were cancelled at the limit on five of
+  `main`'s last eight runs.
+
+### Tests
+
+- `tests/run_tests.sh`, running suites side by side, prints each suite
+  only once it ends, in name order, so a job killed at its time limit
+  never said which suite it was waiting on. It now says which suites are
+  still running, and for how long, every five quiet minutes
+  (`QD_TEST_QUIET=SECONDS` for another interval). When it is stopped, it
+  also prints each one's output so far, before stopping them. A new case
+  in `tests/test_runner.sh` fails without this.
+
+## 0.59.3 — 2026-12-15
+
+Two things the release checklist found on 0.59.2, before it reached PyPI:
+`qd web`'s Diff tab failed once a run was picked to compare against
+(QD-092), and the package's metadata used forms setuptools stops
+accepting (QD-093). Patch: fixes.
+
+### Fixed
+- **`qd web`'s Diff tab works when you pick what to compare against.**
+  It said "no run or dataset 'RUN:data'". The page names each side with
+  its table, and the server looked up the newer side's run with the table
+  still attached. `qd diff` in the terminal was never affected. A web
+  case now names both sides as the page does.
+- **The package builds after 2027-02-18.** setuptools warned that
+  `project.license` written as a table stops being supported then, and
+  any setuptools from that date would have been used for a release.
+  The table is gone: the GPLv3+ classifier names the license, and
+  `LICENSE` ships in the wheel and the sdist as before. The SPDX string
+  form needs setuptools 77 and so Python 3.9 to build, and would have
+  broken `pip install ./quarterdeck` from a clone on Python 3.6 to 3.8.
+- **`quarterdeck/web` and `quarterdeck/demo` are named as packages.**
+  setuptools warned that a later release may leave out a directory it
+  was not told of, which would ship a wheel without the page or the
+  demo. The wheel and the sdist hold the same files as before, built
+  with setuptools 64 and with the newest.
+
+### Tests
+- `web`'s diff case names both sides with `:data`, and failed before the
+  fix. `demo`'s package-data case reads the new declaration.
+
 ## 0.59.2 — 2026-12-15
 
 What it takes to call qd a product, written down: what stays stable, what

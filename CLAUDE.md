@@ -71,8 +71,8 @@ and every push to `main` three ways: Python 3.9 and 3.13, and a real 3.6
 in a container. On 3.13 every store a case leaves is checked by `provost
 store check` (`QD_STORE_CHECK=require`, QD-031; a case that makes a store
 by hand names it to `no_store_check`). A fourth way, PyPI's provost 2.1.0
-(one capture at a time, the slowest), runs on pushes to `main` only
-(QD-076, the owner's choice: fewer, shorter runs a push). Each is split
+(one capture at a time, the slowest), runs on both too (QD-094; QD-076
+had kept it to `main`, and QD-087's break reached `main` that way). Each is split
 over three runners by `run_tests.sh --shard K/3` (QD-024). The deal comes
 from `TIMES` in `tests/run_tests.sh`, every suite's measured seconds: **a new suite goes
 into `TIMES`** (a run's last line, `seconds:`, gives its number), and
