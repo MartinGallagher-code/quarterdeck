@@ -5,6 +5,49 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.2 — 2026-12-15
+
+What it takes to call qd a product, written down: what stays stable, what
+qd can change on a host and keeps, how to report a vulnerability, and how
+a release is checked before it reaches PyPI (QD-088, QD-089, QD-090).
+Patch: docs and CI only; nothing qd does has changed.
+
+### Added
+- **`SECURITY.md`**: which release gets fixes, how to report a
+  vulnerability privately, and what counts as one. It is linked from the
+  README and shipped in the sdist.
+- **docs/safety.md**: what qd changes on a host (your commands as you,
+  the files it pushes, the tools it drives, kernel settings in an
+  experiment, and what to do when one was not put back), the guards and
+  what each does and does not stop, what the store keeps (whatever a
+  command prints, so a secret a host prints is kept), and `qd web`'s
+  exposure.
+- **docs/compatibility.md**: the promise 1.0 will make about commands
+  and flags, exit status, CSV and JSON columns, the web API, stores and
+  configs; what it does not cover (text meant for people, Python
+  imports, the cache); how something is deprecated before it goes; and
+  one table of the Python and tool versions qd needs and is tested with.
+- **docs/contributing.md, "Releasing"**: when to publish (every minor
+  version, and a patch a published user would hit), and a checklist
+  before and after: CI green on `main` including the provost 2.1.0 jobs,
+  the CHANGELOG read from the last published version, `qd demo` from the
+  built wheel, `qd web` checked by hand in a browser, and the install
+  from PyPI afterwards.
+
+### Fixed
+- **doe's Python is 3.9 or later**, as PyPI's doehelper says and as it
+  runs: the README, docs/fio-study.md, docs/larger-jobs.md and
+  docs/contributing.md said 3.10.
+
+### Changed
+- CI's `actions/checkout`, `actions/setup-python` and `actions/setup-node`
+  move to v5, v6 and v5, which run on Node 24. GitHub had warned that
+  their Node 20 versions are deprecated.
+
+### Tests
+- `help`'s link-check cases copy `SECURITY.md` into their tree beside
+  the README, which now links to it.
+
 ## 0.59.1 — 2026-12-15
 
 `qd doe` can put a host's settings back on PyPI's provost 2.1.0 again, and

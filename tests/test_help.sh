@@ -170,7 +170,7 @@ copy_tree() {
     rm -rf tree
     mkdir -p tree/quarterdeck
     cp "$QD_DIR"/quarterdeck/*.py tree/quarterdeck/
-    cp "$QD_DIR/README.md" tree/
+    cp "$QD_DIR/README.md" "$QD_DIR/SECURITY.md" tree/
     cp -R "$QD_DIR/docs" tree/
 }
 

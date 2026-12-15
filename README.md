@@ -61,7 +61,7 @@ for a fleet of Linux boxes:
 ```bash
 pip install 'quarterdeck[all]'           # qd, with provost (the store) and binnacle (the instruments)
 pip install quarterdeck                  # or qd alone: it finds provost and binnacle on PATH
-pip install doehelper                    # for qd doe (Python 3.10+)
+pip install doehelper                    # for qd doe (Python 3.9+)
 ```
 
 Or from a clone, which needs nothing installed but provost:
@@ -179,10 +179,16 @@ The manual is in [`docs/`](https://github.com/MartinGallagher-code/quarterdeck/b
 - [Telemetry, the floor plan and export](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/telemetry-and-export.md)
 - [Stores: where the answers are kept](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/stores.md)
 - [Conventions and exit status](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/conventions.md)
+- [Safety: what qd changes, and what it keeps](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/safety.md)
+- [Compatibility: what stays stable, and what qd runs with](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/compatibility.md)
 - [Contributing: tests and working on quarterdeck](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/contributing.md)
 - [How far qd's fan-out goes](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/scale.md): the measurements behind *At scale* in Running.
 
 ---
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](https://github.com/MartinGallagher-code/quarterdeck/blob/main/SECURITY.md). What qd can change on a host, and what it keeps, is in [Safety](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/safety.md).
 
 ## Related
 

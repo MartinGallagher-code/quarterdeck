@@ -45,7 +45,15 @@ The front page is [the README](../README.md).
 - **[Conventions and exit status](conventions.md)**
   - [Conventions](conventions.md#conventions)
   - [Exit status](conventions.md#exit-status)
+- **[Safety: what qd changes, and what it keeps](safety.md)**
+  - [What qd changes on a host](safety.md#what-qd-changes-on-a-host)
+  - [The guards](safety.md#the-guards)
+  - [What qd keeps](safety.md#what-qd-keeps)
+- **[Compatibility: what stays stable, and what qd runs with](compatibility.md)**
+  - [What stays stable](compatibility.md#what-stays-stable)
+  - [Supported versions](compatibility.md#supported-versions)
 - **[Contributing: tests and working on quarterdeck](contributing.md)**
   - [Tests](contributing.md#tests)
   - [Working on quarterdeck](contributing.md#working-on-quarterdeck)
+  - [Releasing](contributing.md#releasing)
 - **[How far qd's fan-out goes](scale.md)**: the measurements behind *At scale* in Running.
