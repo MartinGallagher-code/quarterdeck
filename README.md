@@ -64,6 +64,10 @@ pip install quarterdeck                  # or qd alone: it finds provost and bin
 pip install doehelper                    # for qd doe (Python 3.9+)
 ```
 
+Tab completion, for verbs, flags, store and run names and a run's columns:
+add `eval "$(qd completion bash)"` to `~/.bashrc`, or
+`eval "$(qd completion zsh)"` to `~/.zshrc`.
+
 Or from a clone, which needs nothing installed but provost:
 
 ```bash

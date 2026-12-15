@@ -77,6 +77,13 @@ pip install quarterdeck provost     # qd, and provost, which keeps everything qd
 qd is Python 3.6 or later, standard library only; provost needs 3.8. From
 a clone, `./qd` works with nothing installed but provost.
 
+Tab completes qd's verbs, flags, store and run names, and a run's columns,
+once your shell is told how:
+
+```bash
+echo 'eval "$(qd completion bash)"' >> ~/.bashrc    # or zsh, into ~/.zshrc
+```
+
 ## The practice fleet
 
 ```console
