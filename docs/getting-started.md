@@ -77,6 +77,13 @@ pip install quarterdeck provost     # qd, and provost, which keeps everything qd
 qd is Python 3.6 or later, standard library only; provost needs 3.8. From
 a clone, `./qd` works with nothing installed but provost.
 
+Tab completes qd's verbs, flags, store and run names, and a run's columns,
+once your shell is told how:
+
+```bash
+echo 'eval "$(qd completion bash)"' >> ~/.bashrc    # or zsh, into ~/.zshrc
+```
+
 ## The practice fleet
 
 ```console
@@ -610,4 +617,4 @@ The headings are `qd --help`'s.
 | Judge and report | `qd check` (pass or fail by requirement), `qd report` (an evidence package), `qd peers` (hosts that should agree, named), `qd baseline` (blessed runs to compare with) |
 | Larger jobs | `qd split` (a host list into several), `qd campaign` (part by part, progress kept), `qd doe` (designed experiments; `qd doe surface`, the best settings on a response surface; `qd doe optimize`, round after round until they are found), `qd join` (telemetry by host and time) |
 | Stores and output | `qd store` (named stores: new, use, export, import ...), `qd rm` (delete runs), `qd export` (CSV, JSON, Splunk, OpenMetrics ...), `qd floor` (on the floor plan) |
-| Help | `qd hints`, `qd doctor`, `qd start`, `qd demo`, `qd help` |
+| Help | `qd hints`, `qd doctor`, `qd start`, `qd demo`, `qd help`, `qd completion` (Tab completion for bash or zsh) |
