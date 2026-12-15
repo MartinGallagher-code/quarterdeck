@@ -44,6 +44,7 @@ import socketserver
 import ssl
 import sys
 import threading
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, \
@@ -214,7 +215,7 @@ class Api(object):
 
     def column(self, q):
         t, s = self.subset(q)
-        c = s.colname(one(q, "c"))
+        c = s.colname(need(q, "c", "column"))
         kind = s.kind(c)
         vals = s.values(c)
         filled = [v for v in vals if v.strip()]
@@ -276,7 +277,7 @@ class Api(object):
 
     def trend(self, q):
         t, s = self.subset(q)
-        c = s.colname(one(q, "c"))
+        c = s.colname(need(q, "c", "column"))
         by = one(q, "by")
         if by is None:
             if s.has("host") and s.colname("host") != c:
@@ -822,6 +823,15 @@ def one(q, k):
     return v[0] if v else None
 
 
+def need(q, k, what):
+    """one(q, K), which this request cannot do without: said so (a 400)
+    when it is missing, not a fault of qd's own (QD-095)."""
+    v = one(q, k)
+    if not v:
+        raise QdError("the request names no %s (%s=)" % (what, k))
+    return v
+
+
 def table_json(t):
     return {"columns": t.columns, "rows": t.rows,
             "kinds": dict((c, t.kind(c)) for c in t.columns)}
@@ -1133,6 +1143,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(400, {"error": "bad request: %s" % exc})
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except Exception as exc:  # pylint: disable=broad-except
+            # a fault of qd's own: the page is told so (it had no answer
+            # at all, QD-095), and the traceback is kept where the person
+            # running qd web sees it, to report
+            sys.stderr.write("%s web: %s failed:\n%s" % (
+                PROG, path, traceback.format_exc()))
+            try:
+                self.send_json(500, {"error": "qd web failed on this "
+                                     "request (%s: %s); the traceback is "
+                                     "where qd web is running"
+                                     % (type(exc).__name__, exc)})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def static(self, root, path):
         if path.endswith("/"):
