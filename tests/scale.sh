@@ -8,6 +8,7 @@
 #
 #   bash tests/scale.sh [N ...]          default: 1000 5000
 #   SCALE_SLEEP=0.05 SCALE_JOBS=32 SCALE_VERB=run|probe bash tests/scale.sh 1000
+#   SCALE_VERB=probe SCALE_PROBE=facts bash tests/scale.sh 1000
 #
 # Each host is the suites' fake ssh (a local bash in a directory of its
 # own) holding on SCALE_SLEEP seconds, so the fan-out, not the command, is
@@ -22,6 +23,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/test_helper.bash"
 SLEEP="${SCALE_SLEEP:-0.05}"
 JOBS="${SCALE_JOBS:-32}"
 VERB="${SCALE_VERB:-run}"
+# the probe SCALE_VERB=probe runs: facts (binnacle's why-slow, a Python
+# script on every host) unless named; qd probe has no --no-store, so a
+# probe's fan-out alone is not timed (its no-store column is "-")
+PROBE="${SCALE_PROBE:-facts}"
 
 # qd in the background, its peaks sampled while it runs: "wall rss_kb
 # threads fds rc"
@@ -58,18 +63,21 @@ one() {
         echo "h$i rack=r$((i % 40))" >> hosts.txt
     done
     local cmd=(-- bash -c "sleep $SLEEP; cat v")
-    [ "$VERB" = probe ] && cmd=(os)
-    local bare filed
-    bare="$(measure "$VERB" --ssh "$FAKE_BIN/ssh" --scp "$FAKE_BIN/scp" \
-        -s hosts.txt -q -j "$JOBS" --no-store "${cmd[@]}")"
+    [ "$VERB" = probe ] && cmd=("$PROBE")
+    local bare="-" filed
+    [ "$VERB" = probe ] || bare="$(measure "$VERB" --ssh "$FAKE_BIN/ssh" \
+        --scp "$FAKE_BIN/scp" -s hosts.txt -q -j "$JOBS" --no-store "${cmd[@]}")"
     filed="$(measure "$VERB" --ssh "$FAKE_BIN/ssh" --scp "$FAKE_BIN/scp" \
         -s hosts.txt -q -j "$JOBS" "${cmd[@]}")"
-    printf '%-6s %-5s %-5s  no-store: %-24s  filed: %s\n' "$n" "$VERB" "$JOBS" "$bare" "$filed"
+    local what="$VERB"
+    [ "$VERB" = probe ] && what="probe $PROBE"
+    printf '%-6s %-12s %-5s  no-store: %-24s  filed: %s\n' "$n" "$what" \
+        "$JOBS" "$bare" "$filed"
     tail -n 3 "$TEST_TMPDIR/out" | sed 's/^/        /'
     cd "$QD_DIR" && teardown_env
 }
 
-echo "hosts  verb  jobs   (wall s, peak RSS kB, threads, fds, exit)"
+echo "hosts  verb         jobs   (wall s, peak RSS kB, threads, fds, exit)"
 for n in "${@:-1000 5000}"; do
     # shellcheck disable=SC2086
     for m in $n; do one "$m"; done

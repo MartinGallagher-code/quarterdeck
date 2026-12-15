@@ -279,7 +279,7 @@ again (an interrupted design carries on), and `--count N` measures each
 point N times. `qd doe analyze` reduces each point to one response (the
 median of the column over the hosts that answered, or `--agg`), writes it
 as doe reads results (`run_<id>.json` beside the design's
-`design_matrix.json`) and runs `doe analyze`. doe wants Python 3.10 and
+`design_matrix.json`) and runs `doe analyze`. doe wants Python 3.9 and
 numpy; qd runs it as a command, so qd keeps its 3.6 floor.
 
 `-c` takes several columns (`-c mbps,retrans`), or a response of the

@@ -28,7 +28,7 @@ qd doe optimize fio-screen -c read_iops --budget 80         # 7. rounds until th
 
 Before you start:
 
-- **doe** does the statistics (`pip install doehelper`, Python 3.10+ and
+- **doe** does the statistics (`pip install doehelper`, Python 3.9+ and
   numpy, on the machine qd runs on); **provost** keeps the runs and reads
   fio's JSON into columns; **fio** is on the host.
 - **fio writes the file you name, and only that**: `fixed_factors.filename`

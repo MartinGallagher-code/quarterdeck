@@ -158,7 +158,7 @@ bash tests/run_tests.sh store                    # one suite (tests/test_store.s
 QD_TEST_ONLY=import bash tests/run_tests.sh store   # only its cases whose name has "import"
 ```
 
-doehelper wants Python 3.10 or newer; on an older one the doe suite uses its
+doehelper wants Python 3.9 or newer; without it the doe suite uses its
 stand-in, as CI's 3.9 and 3.6 jobs do.
 
 `tests/check_real_sshd.sh` is not one of the suites either, nor in CI: it
@@ -191,3 +191,49 @@ looks for the part it cut. Every change moves the version in all
 three places (`tests/check_version.sh` says where they disagree), to a
 number greater than `main`'s (`bash tests/check_version.sh origin/main`
 checks that here; CI checks it on every pull request and push to `main`).
+
+---
+
+## Releasing
+
+A release is a person's call, never a session's: a GitHub release
+tagged `vX.Y.Z`, or `release.yml`'s "Run workflow" on `main`. Either
+builds the sdist and wheel and uploads them to PyPI through Trusted
+Publishing. There is no TestPyPI dry run, and PyPI never takes a number
+back, so the checklist comes first.
+
+**When.** Publish every minor version (0.60.0, 0.61.0, ...) when it
+reaches `main`, and a patch when it fixes something a user of the
+published release would hit. The README is PyPI's page, so a release
+that falls behind `main` describes features `pip install quarterdeck`
+does not have.
+
+**Before publishing**, on `main` as it will be tagged:
+
+1. **CI is green on `main`'s last push**, every job, including the
+   provost 2.1.0 jobs that run on pushes to `main` only.
+2. **The version** in `quarterdeck/__init__.py`, `pyproject.toml` and
+   the top of `CHANGELOG.md` is the one to be tagged
+   (`bash tests/check_version.sh`). Its CHANGELOG section says what a
+   user of the last *published* release gets, not only the last pull
+   request: read it from the last published version down.
+3. **The demo, from the wheel.** `python -m build`, then in a new venv:
+   `pip install dist/quarterdeck-X.Y.Z-py3-none-any.whl provost`, `qd demo`,
+   `qd store use demo`, `qd log`, and the first steps of
+   [Getting started](getting-started.md). This checks what the package
+   ships, not the clone.
+4. **The page, by hand.** `qd web` on the demo store, in a browser: the
+   table, a trend and a compare each draw, and so does a design's page
+   in a store that has one, with no errors in the browser's console. There is deliberately no
+   browser-driving test in the tree (`CLAUDE.md` says why), so this is
+   the page's only check.
+5. **`qd web` beyond loopback**: `qd web --host 0.0.0.0` prints a token,
+   refuses a request without it, and accepts one with it.
+
+**After publishing:**
+
+1. In a new venv, `pip install quarterdeck==X.Y.Z` installs, and
+   `qd --version` says X.Y.Z.
+2. PyPI's page shows the README, and its links work.
+3. A tagged release's notes on GitHub are its CHANGELOG section.
+

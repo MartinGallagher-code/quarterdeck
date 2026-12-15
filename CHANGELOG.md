@@ -5,6 +5,72 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.2 — 2026-12-15
+
+What it takes to call qd a product, written down: what stays stable, what
+qd can change on a host and keeps, how to report a vulnerability, and how
+a release is checked before it reaches PyPI (QD-088, QD-089, QD-090);
+and a test that failed on `main` only by how it was started (QD-091).
+Patch: docs, tests and CI only; nothing qd does has changed.
+
+### Added
+- **`SECURITY.md`**: which release gets fixes, how to report a
+  vulnerability privately, and what counts as one. It is linked from the
+  README and shipped in the sdist.
+- **docs/safety.md**: what qd changes on a host (your commands as you,
+  the files it pushes, the tools it drives, kernel settings in an
+  experiment, and what to do when one was not put back), the guards and
+  what each does and does not stop, what the store keeps (whatever a
+  command prints, so a secret a host prints is kept), and `qd web`'s
+  exposure.
+- **docs/compatibility.md**: the promise 1.0 will make about commands
+  and flags, exit status, CSV and JSON columns, the web API, stores and
+  configs; what it does not cover (text meant for people, Python
+  imports, the cache); how something is deprecated before it goes; and
+  one table of the Python and tool versions qd needs and is tested with.
+- **docs/contributing.md, "Releasing"**: when to publish (every minor
+  version, and a patch a published user would hit), and a checklist
+  before and after: CI green on `main` including the provost 2.1.0 jobs,
+  the CHANGELOG read from the last published version, `qd demo` from the
+  built wheel, `qd web` checked by hand in a browser, and the install
+  from PyPI afterwards.
+
+### Fixed
+- **doe's Python is 3.9 or later**, as PyPI's doehelper says and as it
+  runs: the README, docs/fio-study.md, docs/larger-jobs.md and
+  docs/contributing.md said 3.10.
+
+### Changed
+- CI's `actions/checkout`, `actions/setup-python` and `actions/setup-node`
+  move to v5, v6 and v5, and `release.yml`'s `actions/upload-artifact` and
+  `actions/download-artifact` to v7 and v8, majors that run on Node 24
+  (download-artifact's v5 and v6 still run on Node 20). GitHub had warned, in CI and in the last release's run,
+  that their Node 20 versions are deprecated. The artifact actions keep
+  the `name` and `path` inputs `release.yml` uses, with defaults that
+  archive on upload and extract on download, as v4 did.
+
+### Tests
+- **docs/scale.md has its 5,000-host row**, measured on a quiet machine:
+  the fan-out took 11 s, filing about 15 minutes at 0.18 s an answer, and
+  memory peaked at 64 MB with 33 threads. So has `qd probe facts`: 1,000
+  hosts in 216 s with filing, 51 MB at most. Both were listed as not yet
+  measured, and that section is gone.
+- **`SCALE_VERB=probe bash tests/scale.sh` measures `qd probe facts`**, as
+  docs/scale.md says. It ran `qd probe os`, and its fan-out-alone run
+  passed `--no-store`, which `qd probe` does not take, so that half
+  always failed. `SCALE_PROBE` names another probe, and a probe's
+  fan-out-alone column is `-`.
+- `help`'s link-check cases copy `SECURITY.md` into their tree beside
+  the README, which now links to it.
+- **`doe_new`'s Ctrl-C case no longer depends on how its suite was
+  started** (QD-091). It failed on `main`'s provost 2.1.0 job, and
+  0.59.1's fuller assertion output showed why: the Ctrl-C it sent was
+  lost, and the Ctrl-D after it was read as the input ending. A Python
+  started with SIGINT ignored, as a suite can be, never raises
+  KeyboardInterrupt. The test now starts qd with SIGINT reset, as the
+  other Ctrl-C tests already did. It passes when run with SIGINT
+  ignored, and failed that way before.
+
 ## 0.59.1 — 2026-12-15
 
 `qd doe` can put a host's settings back on PyPI's provost 2.1.0 again, and
