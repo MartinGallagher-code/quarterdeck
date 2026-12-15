@@ -19,6 +19,12 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
   the README's new "Contributing" section and docs/contributing.md link
   them, and the sdist ships `CLA.md` and `CONTRIBUTING.md` (`MANIFEST.in`).
 
+### Tests
+
+- `tests/test_help.sh`'s copy of the pages for the link check takes
+  `CLA.md` and `CONTRIBUTING.md` too, which the README and
+  docs/contributing.md now link.
+
 ## 0.59.5 — 2026-12-15
 
 ### Fixed
