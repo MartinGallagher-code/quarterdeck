@@ -15,8 +15,9 @@ start_web() {
     # The interpreter itself goes in the background, not the qd function:
     # $! of a backgrounded function is a subshell, and killing that leaves
     # the server running after the case.  18100 to 18119 are this suite's
-    # (test_xstore.sh says why).  Extra arguments go to qd web.
-    "$PY" "$QD_DIR/qd" web -n -q --port 18100 "$@" > web.out 2> web.err &
+    # (test_xstore.sh says why).  Extra arguments go to qd web.  WEB_MAIN,
+    # if set, is run in place of ./qd (a driver that plants a fault).
+    "$PY" "${WEB_MAIN:-$QD_DIR/qd}" web -n -q --port 18100 "$@" > web.out 2> web.err &
     echo $! > web.pid
     LINK=""
     for _ in $(seq 1 50); do
@@ -126,6 +127,41 @@ t_column_unit_is_the_figures_scale() {
     assert_contains "$out" '"max": 2147483648'
     assert_contains "$(get '/api/column?e=latest&c=lat')" '"unit": "s"'
     assert_contains "$(qd stats latest mem)" "max 2147483648  (B)"
+}
+
+t_a_missing_parameter_and_a_fault_are_answered() {
+    # QD-095: /api/column and /api/trend with no c= raised AttributeError,
+    # and the page got no answer at all
+    fixture seed seed
+    start_web
+    local ep out
+    for ep in column trend; do
+        out="$(get "/api/$ep?e=latest")"
+        assert_contains "$out" "400"
+        assert_contains "$out" "the request names no column (c=)"
+    done
+    stop_web
+    # a fault of qd's own: a 500 the page can show, the traceback kept
+    # where qd web runs, and the server still serving
+    cat > faulty.py <<EOF
+import sys
+sys.path.insert(0, "$QD_DIR")
+from quarterdeck import web
+def column(self, q):
+    raise RuntimeError("planted")
+web.Api.column = column
+from quarterdeck.cli import main
+sys.exit(main())
+EOF
+    WEB_MAIN=faulty.py start_web
+    out="$(get "/api/column?e=latest&c=A")"
+    assert_contains "$out" "500"
+    assert_contains "$out" "qd web failed on this request (RuntimeError: planted)"
+    assert_contains "$(cat web.err)" "/api/column failed:"
+    assert_contains "$(cat web.err)" "Traceback"
+    out="$(get /api/entries)"
+    assert_contains "$out" "200"
+    stop_web
 }
 
 t_group_pivot_trend() {
@@ -924,6 +960,7 @@ run_test "raw answers, export, overlay"             t_raw_export_and_overlay
 run_test "static page; nothing escapes its root"    t_static_page_and_no_escape
 run_test "references are never paths"              t_refs_are_never_paths
 run_test "the store picker reads named stores"      t_the_store_picker_reads_named_stores
+run_test "a missing parameter: 400; a fault: 500"    t_a_missing_parameter_and_a_fault_are_answered
 run_test "app.js parses"                            t_app_js_parses
 run_test "floor: overlay written, viewer named"       t_floor_writes_the_overlay_and_names_the_viewer
 run_test "no store yet: refused"                    t_empty_store_is_refused

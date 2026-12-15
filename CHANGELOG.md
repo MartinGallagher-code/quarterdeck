@@ -5,6 +5,28 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.5 — 2026-12-15
+
+### Fixed
+
+- `qd web` answers every request, even a bad one (QD-095). `/api/column`
+  and `/api/trend` with no `c=` raised an error inside the server, which
+  closed the connection: the page got no answer at all. They now say
+  "the request names no column (c=)", a 400. Any other fault of qd's own
+  now gets a 500 whose message the page shows, while the traceback goes
+  where `qd web` runs, for a report. The server keeps serving either way.
+
+### Tests
+
+- A case in `tests/test_web.sh` sends both endpoints without `c=`, and
+  plants a fault in one endpoint to see the 500, the traceback, and the
+  next request answered.
+- Found by sweeping the API: 18 endpoints, about 30 parameters, 17 bad
+  values each, on the demo store; nothing else failed. The same sweep of
+  the command line (every verb, with no store and with the demo store,
+  given bad references, columns, flags and files) found no traceback and
+  no hang.
+
 ## 0.59.4 — 2026-12-15
 
 ### Changed
