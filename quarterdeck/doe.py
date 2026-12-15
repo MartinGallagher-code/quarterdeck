@@ -993,6 +993,8 @@ def analyze(st, name, columns=None, agg="median", optimize=False, extra=(),
         rc, text = run_doe(args, cwd=work)
         if rc != 0:
             die("doe analyze failed (exit %d):\n%s" % (rc, text[-2000:]))
+        if report:
+            keep_report(out_dir, report)
         effects = {}
         for rname, _, _, _ in usable:
             safe = rname.replace("/", "_").replace(" ", "_")
@@ -3004,6 +3006,23 @@ def report_dir(st, name, column, where=None):
         die("cannot make the report directory %s: %s"
             % (path, getattr(exc, "strerror", None) or exc))
     return path
+
+
+def keep_report(out_dir, report):
+    """doe's HTML report, where qd keeps it.  doe wrote it in the config's
+    processed_directory, the report directory, until a release on 2026-12-15
+    put --results-dir first (doehelper 0.8.8): there it is in out_dir, a
+    scratch directory qd removes, so it is moved beside the plots, which
+    still go to the report directory.  Wherever doe put it, it ends in
+    report."""
+    src = os.path.join(out_dir, "report.html")
+    dst = os.path.join(report, "report.html")
+    if os.path.isfile(src) and not os.path.exists(dst):
+        try:
+            shutil.move(src, dst)
+        except (IOError, OSError) as exc:
+            die("cannot keep doe's report in %s: %s"
+                % (report, getattr(exc, "strerror", None) or exc))
 
 
 def report_files(path):

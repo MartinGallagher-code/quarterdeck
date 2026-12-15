@@ -7,8 +7,9 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 ## 0.59.1 — 2026-12-15
 
-`qd doe` can put a host's settings back on PyPI's provost 2.1.0 again
-(QD-087). Patch: a fix, and a test.
+`qd doe` can put a host's settings back on PyPI's provost 2.1.0 again, and
+keeps doe's HTML report with doehelper 0.8.8 (QD-087). Patch: two fixes,
+and a test.
 
 ### Fixed
 - **A design that sets host settings could not read its own record of
@@ -20,6 +21,14 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
   filed before this still read as they were, and match the new ones for
   the same setting, so a restore after upgrading finds what an older qd
   left changed.
+
+- **`qd doe analyze --report` and `qd doe optimize` lost doe's HTML
+  report** with doehelper 0.8.8, published on 2026-12-15. doe now writes
+  `report.html` into `--results-dir`, ahead of the config's
+  `processed_directory`, and that is a scratch directory qd removes. qd
+  now moves the report into its report directory, beside the plots. This
+  works with doe releases from before and after the change. CI's
+  `--report with the real doe` case failed on `main` as well as here.
 
 ### Tests
 - `doe_settings`: a new case reads a setting's record back in every form a
