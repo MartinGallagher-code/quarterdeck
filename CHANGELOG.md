@@ -42,8 +42,12 @@ Patch: docs, tests and CI only; nothing qd does has changed.
 
 ### Changed
 - CI's `actions/checkout`, `actions/setup-python` and `actions/setup-node`
-  move to v5, v6 and v5, which run on Node 24. GitHub had warned that
-  their Node 20 versions are deprecated.
+  move to v5, v6 and v5, and `release.yml`'s `actions/upload-artifact` and
+  `actions/download-artifact` to v7 and v8: the first majors of each that
+  run on Node 24. GitHub had warned, in CI and in the last release's run,
+  that their Node 20 versions are deprecated. The artifact actions keep
+  the `name` and `path` inputs `release.yml` uses, with defaults that
+  archive on upload and extract on download, as v4 did.
 
 ### Tests
 - `help`'s link-check cases copy `SECURITY.md` into their tree beside
