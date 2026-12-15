@@ -194,6 +194,13 @@ The manual is in [`docs/`](https://github.com/MartinGallagher-code/quarterdeck/b
 
 To report a vulnerability, see [SECURITY.md](https://github.com/MartinGallagher-code/quarterdeck/blob/main/SECURITY.md). What qd can change on a host, and what it keeps, is in [Safety](https://github.com/MartinGallagher-code/quarterdeck/blob/main/docs/safety.md).
 
+## Contributing
+
+Contributions are welcome. So that they can be offered under both the
+GPL and commercial licences, each pull request needs its author's agreement
+to the [contributor licence agreement](https://github.com/MartinGallagher-code/quarterdeck/blob/main/CLA.md);
+you keep the copyright in your work. [CONTRIBUTING.md](https://github.com/MartinGallagher-code/quarterdeck/blob/main/CONTRIBUTING.md) says how.
+
 ## Related
 
 - [provost](https://github.com/MartinGallagher-code/provost) — the store: command output turned into data, kept in git
