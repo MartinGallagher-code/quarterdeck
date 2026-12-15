@@ -34,6 +34,11 @@ SCALE_JOBS=64 bash tests/scale.sh 300
 | 300 | 64 | 0.9 s | 71.7 s | 24 MB | 65 | 165 |
 | 300 | 128 | 1.6 s | 71.8 s | 23 MB | 57 | 233 |
 | 1,000 | 32 | 3.1 s | 163.2 s | 27 MB | 33 | 138 |
+| 5,000 | 32 | 10.8 s | 891.7 s | 64 MB | 33 | 137 |
+
+The 5,000-host row was measured on 2026-12-15 on a quiet machine (4
+cores, Python 3.13, provost 2.28.0 on the batch path), with nothing else
+running.
 
 ## What it shows
 
@@ -41,7 +46,9 @@ SCALE_JOBS=64 bash tests/scale.sh 300
    3 s at 32 at a time with this command. Memory stays near 25 MB, and
    threads stay at `--jobs` + 1, whatever the size of the fleet. Nothing
    grows with N except the list of answers.
-2. **Filing is where the time goes: about 0.16 s per answer.** That is
+2. **Filing is where the time goes: about 0.16 to 0.18 s per answer.**
+   At 5,000 hosts the fan-out took 11 s and filing 881 s, about 15
+   minutes, at 0.18 s an answer, so the rate holds at that size. That is
    provost parsing and committing each capture, and qd waits on it.
    That is provost's to speed up, and PV-024 (provost's lock
    measurement) is the ticket for it. Until then, a big fleet's answers
@@ -130,9 +137,6 @@ to its rack:
 
 ## Not yet measured
 
-- **5,000 hosts:** at the filing rate above, that run is about 15 minutes
-  of filing, and it was not run while other suites shared the machine.
-  Run `bash tests/scale.sh 5000` on a quiet machine to add the row.
 - **`qd probe facts`:** it runs a Python script on each host, so it costs
   more per host than this command. Run `SCALE_VERB=probe bash
-  tests/scale.sh 1000` to measure it.
+  tests/scale.sh 1000` to measure it (`SCALE_PROBE` names another probe).
