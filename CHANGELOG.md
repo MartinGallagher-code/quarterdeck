@@ -5,6 +5,32 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.59.1 — 2026-12-15
+
+`qd doe` can put a host's settings back on PyPI's provost 2.1.0 again
+(QD-087). Patch: a fix, and a test.
+
+### Fixed
+- **A design that sets host settings could not read its own record of
+  them on provost 2.1.0**, so `qd doe run` stopped with "the store's
+  record of ... is damaged" and `qd doe restore` could not put the
+  settings back. provost 2.1.0's TSV reader drops double quotes, and the
+  record kept how a setting is read and set as JSON. The record is now
+  filed with its quotes escaped, as qd's other text columns are. Records
+  filed before this still read as they were, and match the new ones for
+  the same setting, so a restore after upgrading finds what an older qd
+  left changed.
+
+### Tests
+- `doe_settings`: a new case reads a setting's record back in every form a
+  store can hold (escaped, plain JSON, and quote-stripped), and fails if
+  the escape is taken out.
+- A failed `assert_contains` or `assert_not_contains` on long output now
+  shows its first and last 450 bytes, not only its first 900. `doe_new`'s
+  Ctrl-C case failed twice on `main`'s provost 2.1.0 job with the end of
+  the screen cut off. It passes here on Python 3.12 and 3.13 and under
+  load, so the next failure will show how the screen ended.
+
 ## 0.59.0 — 2026-12-10
 
 `qd web` shows a design, and a study, one drive model, drive or host at a
