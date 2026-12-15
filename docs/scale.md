@@ -135,8 +135,20 @@ to its rack:
 - QD-008's pdsh and srun launchers fan out natively, where a site has
   them.
 
-## Not yet measured
+## A probe: `qd probe facts`
 
-- **`qd probe facts`:** it runs a Python script on each host, so it costs
-  more per host than this command. Run `SCALE_VERB=probe bash
-  tests/scale.sh 1000` to measure it (`SCALE_PROBE` names another probe).
+`qd probe facts` runs binnacle's why-slow, a Python script, on every host,
+and files about two hundred readings from each. Measured the same day and
+the same way (`SCALE_VERB=probe bash tests/scale.sh 1000`; `SCALE_PROBE`
+names another probe). `qd probe` has no `--no-store`, so its fan-out is
+not timed alone:
+
+| hosts | --jobs | fan-out + filing | peak RSS | threads | fds |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 32 | 216.0 s | 51 MB | 33 | 107 |
+
+It took about 0.2 s a host. That is about a third more than the
+one-line command at the same size, and its resources stay as flat. The
+fake hosts all ran why-slow on the 4 cores of the one machine, which a
+real fleet's hosts do not share, so a real fleet's fan-out takes less of
+that time.

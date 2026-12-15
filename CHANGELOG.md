@@ -52,8 +52,9 @@ Patch: docs, tests and CI only; nothing qd does has changed.
 ### Tests
 - **docs/scale.md has its 5,000-host row**, measured on a quiet machine:
   the fan-out took 11 s, filing about 15 minutes at 0.18 s an answer, and
-  memory peaked at 64 MB with 33 threads. It was listed as not yet
-  measured.
+  memory peaked at 64 MB with 33 threads. So has `qd probe facts`: 1,000
+  hosts in 216 s with filing, 51 MB at most. Both were listed as not yet
+  measured, and that section is gone.
 - **`SCALE_VERB=probe bash tests/scale.sh` measures `qd probe facts`**, as
   docs/scale.md says. It ran `qd probe os`, and its fan-out-alone run
   passed `--no-store`, which `qd probe` does not take, so that half
