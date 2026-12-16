@@ -12,6 +12,7 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 - Bare `qd` (the start card, also `qd start` and `qd help basics`) ends
   with the manual's address, as `qd --help` does (QD-103). It named only
   docs/getting-started.md, and `pip install` puts no docs/ beside qd.
+- `qd demo`'s "Nothing ran" note breaks where it fits 80 columns.
 
 ## 0.61.1 — 2026-12-16
 

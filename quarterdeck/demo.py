@@ -254,9 +254,10 @@ def summary(cli, path, made):
                                     numeric=[1, 2], max_cell=48,
                                     indent="  "))
     lines.append("")
-    lines.append("  Nothing ran: the hosts are made up (%s .. %s), and every "
-                 "answer came with qd," % (hosts[0], hosts[-1]))
-    lines.append("  filed through provost as a real run's answers are.")
+    lines.append("  Nothing ran: the hosts are made up (%s .. %s), and every"
+                 % (hosts[0], hosts[-1]))
+    lines.append("  answer came with qd, filed through provost as a real "
+                 "run's answers are.")
     if not made:
         planned = len(read_plan())
         if len(entries) != planned:
