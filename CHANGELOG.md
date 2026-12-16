@@ -5,6 +5,15 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.60.3 — 2026-12-16
+
+### CI
+
+- The test and Python 3.6 jobs may take 25 minutes, not 15 (QD-100). A
+  share of the suite takes 7 to 15 minutes from runner to runner, and
+  main's run after 0.60.2 was cancelled at the limit with every case
+  passing.
+
 ## 0.60.2 — 2026-12-15
 
 ### Added
