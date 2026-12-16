@@ -17,6 +17,20 @@ csv() { printf 'host,v\n%s,%s\n' "$1" "$2" > "$1.csv"; }
 # a qd store's log, as its run names
 runs_in() { qd log "$@" 2>/dev/null | tail -n +2 | awk '{print $NF}' | tr '\n' ' '; }
 
+# doctor and setup report the store in use themselves (QD-102): the
+# warning before their first line said it twice; qd log still warns
+t_doctor_and_setup_say_the_store_once() {
+    unset QD_STORE
+    qd_rc doctor > out 2> err
+    assert_not_contains "$(cat err)" "no store is active"
+    assert_contains "$(cat out)" "store     "
+    qd_rc setup < /dev/null > out 2>&1
+    assert_not_contains "$(cat out)" "no store is active: using"
+    assert_contains "$(cat out)" "no store is active, so a run would go to provost's default"
+    qd_rc log > out 2> err
+    assert_contains "$(cat err)" "no store is active: using provost's default"
+}
+
 t_a_fresh_machine_warns_then_registers_default() {
     unset QD_STORE
     csv a 1
@@ -448,6 +462,7 @@ t_provost_truncates_and_qd_reads_it() {
 }
 
 run_test "a fresh machine: warned, then default"    t_a_fresh_machine_warns_then_registers_default
+run_test "doctor and setup: the store said once"    t_doctor_and_setup_say_the_store_once
 run_test "a store's name, in every command"         t_names_are_used_by_every_command
 run_test "a path still works"                       t_a_path_still_works
 run_test "rename moves a store qd made"             t_rename_moves_a_store_qd_made

@@ -5,6 +5,15 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.61.1 — 2026-12-16
+
+### Fixed
+
+- `qd doctor`, and so step 1 of `qd setup`, no longer open with "no store
+  is active: using provost's default": both say which store is in use a
+  few lines on, so it was said twice (QD-102). Every other command still
+  warns, once.
+
 ## 0.61.0 — 2026-12-16
 
 ### Added

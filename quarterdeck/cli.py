@@ -148,8 +148,12 @@ def store_of(args):
     remote store's copy is fetched first; a command that would file into
     one, or delete from it, is refused before it does anything."""
     from . import stores
-    path, name, _ = stores.choose(getattr(args, "store", None), fetch=False)
     verb = getattr(args, "verb", None)
+    # doctor and setup report the store in use themselves, a few lines on:
+    # the "no store is active" warning would say it twice (QD-102)
+    path, name, _ = stores.choose(getattr(args, "store", None),
+                                  quiet=verb in ("doctor", "setup"),
+                                  fetch=False)
     if verb in WRITES or getattr(args, "action", None) in \
             WRITE_ACTIONS.get(verb, ()):
         stores.refuse_writes(path, "delete from" if verb == "rm"
