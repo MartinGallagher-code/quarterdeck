@@ -43,7 +43,8 @@ jobs:
     # ubuntu-latest became 26.04 in November 2026, and setup-python has no
     # 3.9 for it; 24.04 still has every version in the matrix (QD-014)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # a share takes 7 to 15 minutes, runner to runner (QD-100)
+    timeout-minutes: 25
 
     strategy:
       fail-fast: false
@@ -105,7 +106,7 @@ jobs:
   python-floor:
     name: Python 3.6 compatibility (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     strategy:
       fail-fast: false
