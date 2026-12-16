@@ -159,7 +159,8 @@ jobs:
     # requests too (QD-094).  A newer push cancels a pull request's run.
     name: test (provost 2.1.0, one capture at a time, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # a share takes 14 to 31 minutes, runner to runner (QD-104)
+    timeout-minutes: 45
 
     strategy:
       fail-fast: false
