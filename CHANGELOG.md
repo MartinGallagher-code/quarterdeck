@@ -5,6 +5,14 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.61.3 — 2026-12-16
+
+### CI
+
+- The provost 2.1.0 jobs may take 45 minutes, not 35 (QD-104). A share
+  filed one capture at a time takes 14 to 31 minutes from runner to
+  runner, and main's run after 0.61.1 took 31.
+
 ## 0.61.2 — 2026-12-16
 
 ### Fixed
