@@ -57,6 +57,7 @@ Looking at what you have
 
 Everything else: qd --help    One command: qd help VERB    Ideas: qd hints
 A first day with these, a question a step: docs/getting-started.md
+The manual: https://github.com/MartinGallagher-code/quarterdeck/tree/main/docs
 ```
 
 The five under `qd demo` answer a newcomer's first questions, and this
@@ -100,8 +101,8 @@ qd demo -- filed the store demo: a made-up fleet's week, 7 runs of 24 hosts
   20261113-083000-demo_kernel     24  23  uname -r
   20261113-090000-demo_iperf      24  24  iperf3 -c demo-peer -f m -t 10 | awk '/receiver…
 
-  Nothing ran: the hosts are made up (demo-r1n01 .. demo-r2n12), and every answer came with qd,
-  filed through provost as a real run's answers are.
+  Nothing ran: the hosts are made up (demo-r1n01 .. demo-r2n12), and every
+  answer came with qd, filed through provost as a real run's answers are.
 
   WHAT TO DO NEXT
     * qd store use demo      read the demo from here on (qd store ls: the others)
