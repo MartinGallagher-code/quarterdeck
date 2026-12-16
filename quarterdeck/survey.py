@@ -58,7 +58,7 @@ NUMERIC = [
 # ...and only those at least this far from the median, as a share of it
 # (QD-101): where the hosts agree closely the MAD is tiny, and a reading 20%
 # from the median can score a robust z in the hundreds
-MIN_DIFF = 25
+MIN_DIFF = 35
 
 # how many hosts each section names before it says how many more
 SHOW = 3

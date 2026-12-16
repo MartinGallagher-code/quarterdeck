@@ -17,9 +17,11 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 ### Changed
 
-- `qd survey`'s FAR FROM THE MEDIAN names only values 25% or more from
+- `qd survey`'s FAR FROM THE MEDIAN names only values 35% or more from
   the median, and says so in its heading; the `qd outliers` command it
-  points at carries `--min-diff 25`, so it lists the same hosts.
+  points at carries `--min-diff 35`, so it lists the same hosts; 35 because a
+  trial fleet's retransmit rate, 0.2048 against a median of 0.1579 (30%
+  higher) on one machine, scored a z of 6.5 and was named.
 
 ## 0.60.3 — 2026-12-16
 

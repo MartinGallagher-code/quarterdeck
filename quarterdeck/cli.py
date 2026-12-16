@@ -9343,7 +9343,7 @@ def build_parser():
                     "is out (1.5)")
     sp.add_argument("--min-diff", type=nonnegative_float, metavar="PCT",
                     help="and at least PCT%% from the median, as a share of "
-                    "it: what qd survey asks (25)")
+                    "it: what qd survey asks (35)")
     sp.add_argument("--peers", metavar="NAME",
                     help="each host against its own peer group of NAME, not "
                     "the whole fleet")

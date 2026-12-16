@@ -94,7 +94,7 @@ quartile. `--peers NAME` holds each host against its own peer group
 When the hosts agree closely, the MAD is tiny, and a reading nobody would
 act on can score a robust z in the hundreds: 0.19 against a median of
 0.158 is 20% higher and scores +216. `--min-diff PCT` also asks that a value
-be at least PCT% from the median, as a share of it; `qd survey` asks 25.
+be at least PCT% from the median, as a share of it; `qd survey` asks 35.
 A median of 0 has no share, so there the score alone decides.
 
 ### Who is odd: `qd odd`

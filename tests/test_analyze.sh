@@ -146,6 +146,11 @@ t_outliers_min_diff_asks_for_a_share_of_the_median() {
     assert_contains "$out" "1 of 7 hosts"
     assert_contains "$out" "  g       0.4"
     printf '%s\n' "$out" | grep -q '^  f ' && fail "f, 20% off, was named"
+    # the trial's case (QD-101): 0.2048 against a median of 0.1579 is 30%
+    # off and scores a z in the hundreds; qd survey's 35 leaves it quiet
+    printf 'host,retrans\na,0.1579\nb,0.1581\nc,0.1577\nd,0.1579\ne,0.1580\nf,0.2048\n' > t.csv
+    assert_contains "$(qd outliers t.csv retrans)" "1 of 6 hosts"
+    assert_contains "$(qd outliers t.csv retrans --min-diff 35)" "none: every host"
     # nothing far enough: said so, with the share
     out="$(qd outliers r.csv retrans --min-diff 200)"
     assert_contains "$out" "within 3.5 robust z of the median, or within 200% of it"
