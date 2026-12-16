@@ -134,6 +134,34 @@ t_outliers_by_median_and_mad() {
     assert_contains "$out" "d "
 }
 
+# --min-diff (QD-101): where the hosts agree closely the MAD is tiny, so a
+# difference nobody would act on scores a large z; --min-diff PCT also asks
+# for that share of the median: 0.19 is 20% over 0.158, 0.40 is 153%.
+t_outliers_min_diff_asks_for_a_share_of_the_median() {
+    printf 'host,retrans\na,0.1579\nb,0.1581\nc,0.1577\nd,0.1579\ne,0.1580\nf,0.19\ng,0.40\n' > r.csv
+    out="$(qd outliers r.csv retrans)"
+    assert_contains "$out" "2 of 7 hosts"
+    out="$(qd outliers r.csv retrans --min-diff 25)"
+    assert_contains "$out" "robust z beyond 3.5 and 25% from the median"
+    assert_contains "$out" "1 of 7 hosts"
+    assert_contains "$out" "  g       0.4"
+    printf '%s\n' "$out" | grep -q '^  f ' && fail "f, 20% off, was named"
+    # the trial's case (QD-101): 0.2048 against a median of 0.1579 is 30%
+    # off and scores a z in the hundreds; qd survey's 35 leaves it quiet
+    printf 'host,retrans\na,0.1579\nb,0.1581\nc,0.1577\nd,0.1579\ne,0.1580\nf,0.2048\n' > t.csv
+    assert_contains "$(qd outliers t.csv retrans)" "1 of 6 hosts"
+    assert_contains "$(qd outliers t.csv retrans --min-diff 35)" "none: every host"
+    # nothing far enough: said so, with the share
+    out="$(qd outliers r.csv retrans --min-diff 200)"
+    assert_contains "$out" "within 3.5 robust z of the median, or within 200% of it"
+    # a median of 0 has no share: the z alone decides
+    printf 'host,err\na,0\nb,0\nc,0\nd,0\ne,3\n' > z.csv
+    assert_contains "$(qd outliers z.csv err --min-diff 25)" "e "
+    qd_rc outliers r.csv retrans --min-diff -1 2> err
+    assert_status "$QD_RC" 2
+    assert_contains "$(cat err)" "wants 0 or more"
+}
+
 t_outliers_reduce_per_host_first() {
     {
         echo "host,ts,load1"
@@ -209,6 +237,7 @@ run_test "freq: multi-line values diffed"               t_freq_multiline_values_
 run_test "hist: bins, exact integers"                   t_hist_bins_and_exact_integers
 run_test "outliers: median and MAD, MAD 0"              t_outliers_by_median_and_mad
 run_test "outliers: one value per host first"           t_outliers_reduce_per_host_first
+run_test "outliers --min-diff: a share of the median too" t_outliers_min_diff_asks_for_a_share_of_the_median
 run_test "pivot: results defaults, worst verdict"       t_pivot_results_defaults_and_counts
 run_test "trend: sparklines on one scale"               t_trend_sparklines_on_one_scale
 run_test "outliers refuse a value of mixed tests"       t_results_value_mixing_tests_is_refused_for_outliers

@@ -2571,7 +2571,8 @@ def report_outliers(args, t, s):
     pg = peers_of(args)
     if pg is not None:
         return report_peer_outliers(args, t, s, col, per, method, k, pg)
-    rows, info = stats.outliers(s, col, per, args.z, method, k)
+    rows, info = stats.outliers(s, col, per, args.z, method, k,
+                                min_diff_of(args))
     if not info["n"]:
         die("%s holds no numbers to compare" % col, 1)
     who = per or ("host" if s.has("host") else "row")
@@ -2609,17 +2610,27 @@ def spread_text(info):
     return "MAD %s" % stats.fmt_num(info["mad"])
 
 
+def min_diff_of(args):
+    """--min-diff PCT (QD-101), 0 when not given."""
+    return getattr(args, "min_diff", None) or 0.0
+
+
 def rule_text(method, args, k):
+    d = min_diff_of(args)
+    more = (" and %s%% from the median" % stats.fmt_num(d)) if d else ""
     if method == "iqr":
-        return "past Tukey's fences (%s IQR beyond a quartile)" % \
-            stats.fmt_num(k)
-    return "robust z beyond %s" % stats.fmt_num(args.z)
+        return "past Tukey's fences (%s IQR beyond a quartile)%s" % (
+            stats.fmt_num(k), more)
+    return "robust z beyond %s%s" % (stats.fmt_num(args.z), more)
 
 
 def within_text(method, args, k):
+    d = min_diff_of(args)
+    more = (", or within %s%% of it" % stats.fmt_num(d)) if d else ""
     if method == "iqr":
-        return "inside Tukey's fences (%s IQR)" % stats.fmt_num(k)
-    return "within %s robust z of the median" % stats.fmt_num(args.z)
+        return "inside Tukey's fences (%s IQR)%s" % (stats.fmt_num(k), more)
+    return "within %s robust z of the median%s" % (stats.fmt_num(args.z),
+                                                   more)
 
 
 def outlier_cells(r):
@@ -2630,7 +2641,8 @@ def outlier_cells(r):
 def report_peer_outliers(args, t, s, col, per, method, k, pg):
     """outliers --peers: each host held against its own peer group."""
     groups, none = pg.split(s)
-    rows, infos = stats.peer_outliers(groups, col, per, args.z, method, k)
+    rows, infos = stats.peer_outliers(groups, col, per, args.z, method, k,
+                                      min_diff_of(args))
     n = sum(i["n"] for _, i in infos)
     if not n:
         die("%s holds no numbers to compare in any peer group of %s"
@@ -8908,6 +8920,16 @@ def positive(text):
     return v
 
 
+def nonnegative_float(text):
+    try:
+        v = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("%r is not a number" % text)
+    if not v >= 0:
+        raise argparse.ArgumentTypeError("wants 0 or more, got %s" % text)
+    return v
+
+
 def nonneg(text):
     try:
         v = int(text)
@@ -9319,6 +9341,9 @@ def build_parser():
     sp.add_argument("--k", type=float, default=1.5,
                     help="with --method iqr: how many IQRs past a quartile "
                     "is out (1.5)")
+    sp.add_argument("--min-diff", type=nonnegative_float, metavar="PCT",
+                    help="and at least PCT%% from the median, as a share of "
+                    "it: what qd survey asks (35)")
     sp.add_argument("--peers", metavar="NAME",
                     help="each host against its own peer group of NAME, not "
                     "the whole fleet")
