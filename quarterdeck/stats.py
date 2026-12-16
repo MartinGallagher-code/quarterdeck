@@ -382,7 +382,8 @@ def default_per(table, col):
 OUTLIER_METHODS = ("mad", "iqr")
 
 
-def outliers(table, col, per=None, z=3.5, method="mad", k=1.5):
+def outliers(table, col, per=None, z=3.5, method="mad", k=1.5,
+             min_diff=0.0):
     """Who sits far from everybody else, by the median and the MAD.
 
     The robust z-score is 0.6745 (x - median) / MAD (Iglewicz and
@@ -395,6 +396,12 @@ def outliers(table, col, per=None, z=3.5, method="mad", k=1.5):
     method="iqr" is Tukey's fences instead: outside the quartiles by more
     than k (1.5) times the spread between them.  Its score is how far out,
     in interquartile ranges past the nearer quartile.
+
+    min_diff (a percentage, QD-101) also asks that a value sit at least
+    that far from the median, as a share of it: where the fleet agrees
+    closely the MAD is tiny, and a difference nobody would act on (0.19
+    against 0.158, 20%) scores a robust z of 200.  A median of 0 has no share, so
+    there it asks nothing more.
     Returns (rows, info); a row's fifth figure is the robust z, or the
     IQR score.
     """
@@ -424,7 +431,7 @@ def outliers(table, col, per=None, z=3.5, method="mad", k=1.5):
                 items.append((r[li] if li is not None else "row %d" % n, v))
     xs = sorted(v for _, v in items)
     info = {"n": len(xs), "column": name, "per": per, "z": z,
-            "method": method, "k": k}
+            "method": method, "k": k, "min_diff": min_diff or 0.0}
     if not xs:
         return [], info
     med = quantile(xs, .5)
@@ -442,6 +449,9 @@ def outliers(table, col, per=None, z=3.5, method="mad", k=1.5):
             score = float("inf") if v > med else float("-inf") if v < med \
                 else 0.0
             hit = v != med
+        if hit and min_diff and med and \
+                abs(v - med) < abs(med) * min_diff / 100.0:
+            hit = False
         if not hit:
             continue
         rel = 100.0 * v / med if med else None
@@ -519,13 +529,14 @@ def _iqr_score(v, q1, q3, k):
     return 0.0, False
 
 
-def peer_outliers(groups, col, per=None, z=3.5, method="mad", k=1.5):
+def peer_outliers(groups, col, per=None, z=3.5, method="mad", k=1.5,
+                  min_diff=0.0):
     """Outliers within each peer group: every group its own median and
     spread, so a host is held against its peers rather than the fleet.
     groups: [(peer, Table)].  Returns ([(peer, row)], [(peer, info)])."""
     rows, infos = [], []
     for peer, t in groups:
-        got, info = outliers(t, col, per, z, method, k)
+        got, info = outliers(t, col, per, z, method, k, min_diff)
         infos.append((peer, info))
         rows.extend((peer, r) for r in got)
     rows.sort(key=lambda pr: (-abs(pr[1][4]), str(pr[0]), str(pr[1][0])))

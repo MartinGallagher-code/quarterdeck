@@ -888,14 +888,16 @@ options, `--store`, `--via` and `--sudo` -- and then prints one screen, about
 - **FAR FROM THE MEDIAN**: `facts`' `cpu.busy_pct`, `cpu.load1`,
   `cpu.iowait_pct`, `mem.available_pct`, `fs.fullest_pct`,
   `net.tcp_retrans_pct` and `therm.max_temp_c`, and `packages`' count, by
-  the median and MAD, as `qd outliers` reports them.
+  the median and MAD, as `qd outliers` reports them, and only those 25%
+  or more from the median (`--min-diff 25`): where the hosts agree
+  closely, a reading a few percent off can still score a large z.
 - **DID NOT ANSWER**: the hosts that did not answer every probe, and why.
 
 Each section names three hosts and counts the rest. `FOUND` says what
 stood out and which step found it, and WHAT TO DO NEXT lists the plain
 commands, with real column names, to see all of it: `qd probe facts
 inventory ...`, `qd freq os kernel`, `qd outliers os os,kernel
---categorical`, `qd outliers facts mem.available_pct`.
+--categorical`, `qd outliers facts mem.available_pct --min-diff 25`.
 
 Without binnacle here, `facts` is skipped and named, with how to get it
 (`pip install binnacle`), and the rest runs. With no hosts named it

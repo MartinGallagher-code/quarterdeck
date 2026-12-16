@@ -55,6 +55,11 @@ NUMERIC = [
     ("packages", "packages"),
 ]
 
+# ...and only those at least this far from the median, as a share of it
+# (QD-101): where the hosts agree closely the MAD is tiny, and a reading 20%
+# from the median can score a robust z in the hundreds
+MIN_DIFF = 25
+
 # how many hosts each section names before it says how many more
 SHOW = 3
 # a value is cut to this many characters on the screen
@@ -223,7 +228,8 @@ def summarise(cli, args, names, run, skipped, jobs):
     for probe, col in NUMERIC:
         if probe not in tables or not tables[probe].has(col, prefix=False):
             continue
-        words = ["outliers", probe, tables[probe].colname(col)]
+        words = ["outliers", probe, tables[probe].colname(col),
+                 "--min-diff", str(MIN_DIFF)]
         ns = plain(cli, words + store_words(args))
         t = cli.load(ns, jobs[probe].entry.id)
         s = cli.subset(ns, t)
@@ -231,7 +237,8 @@ def summarise(cli, args, names, run, skipped, jobs):
         if not any(v is not None for v in s.numbers(name)):
             continue
         per = None if ns.no_per else (ns.per or stats.default_per(s, name))
-        rows, info = stats.outliers(s, name, per, ns.z, ns.method, ns.k)
+        rows, info = stats.outliers(s, name, per, ns.z, ns.method, ns.k,
+                                    ns.min_diff)
         z = ns.z
         if num_cmd is None or (rows and not found_num):
             num_cmd = words
@@ -240,7 +247,8 @@ def summarise(cli, args, names, run, skipped, jobs):
     if not lone:
         lines.append("")
         lines.append("  FAR FROM THE MEDIAN%s" % (
-            ("  (robust z beyond %s)" % stats.fmt_num(z)) if found_num
+            ("  (robust z beyond %s, and %d%% from it)" % (
+                stats.fmt_num(z), MIN_DIFF)) if found_num
             else "  none" if num_cmd else "  nothing numeric measured"))
         for name, r, info in found_num[:SHOW]:
             cells = stats.outlier_cells([r])[0]

@@ -89,6 +89,25 @@ t_the_odd_ones_are_named() {
     assert_not_contains "$out" "of 5"
 }
 
+# far from the median means 25% from it too (QD-101): the hosts here read
+# 70 to 72, so 80 scores a robust z of 6 but is 13% off, and is not named;
+# 12 is, and the command it points at asks the same
+t_a_small_difference_is_not_far() {
+    fleet 5
+    facts h02 80
+    survey -s hosts.txt > out 2> err
+    out="$(cat out)"
+    assert_contains "$out" "FAR FROM THE MEDIAN  none"
+    assert_not_contains "$out" "h02 "
+    facts h04 12
+    survey -s hosts.txt > out 2> err
+    out="$(cat out)"
+    assert_contains "$out" "FAR FROM THE MEDIAN  (robust z beyond 3.5, and 25% from it)"
+    assert_contains "$out" "h04              mem.available_pct 12"
+    assert_not_contains "$out" "h02 "
+    assert_contains "$out" "qd outliers facts mem.available_pct --min-diff 25"
+}
+
 # what it files is what qd probe facts inventory files: the same runs, by
 # the same names, of the same hosts and columns
 t_it_files_what_probe_files() {
@@ -225,6 +244,7 @@ t_the_card_and_hints_name_it() {
 }
 
 run_test "the odd kernel, outlier and silent host"     t_the_odd_ones_are_named
+run_test "25% from the median, or not far"           t_a_small_difference_is_not_far
 run_test "it files what qd probe facts inventory does" t_it_files_what_probe_files
 run_test "binnacle missing: facts skipped, said"       t_binnacle_missing_is_a_skip
 run_test "no hosts named: this machine, qd demo"       t_no_hosts_is_this_machine

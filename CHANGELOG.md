@@ -5,6 +5,22 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.61.0 — 2026-12-16
+
+### Added
+
+- `qd outliers --min-diff PCT` (QD-101): a value is an outlier only when
+  it is also at least PCT% from the median, as a share of it. When the
+  hosts agree closely the MAD is tiny, and a reading 20% off can score a
+  robust z in the hundreds. A median of 0 has no share, so there the
+  score alone decides. `--peers` honours it too.
+
+### Changed
+
+- `qd survey`'s FAR FROM THE MEDIAN names only values 25% or more from
+  the median, and says so in its heading; the `qd outliers` command it
+  points at carries `--min-diff 25`, so it lists the same hosts.
+
 ## 0.60.3 — 2026-12-16
 
 ### CI
