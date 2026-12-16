@@ -362,6 +362,11 @@ t_bare_qd_prints_the_start_card() {
         "docs/getting-started.md"; do
         assert_contains "$(cat start.txt)" "$want"
     done
+    # pip installs no docs/: the manual's address is on the card, as on
+    # qd --help's (QD-103), and it is the one common.DOCS names
+    docs="$("$PY" -c 'import sys; sys.path.insert(0, sys.argv[1])
+from quarterdeck.common import DOCS; print(DOCS)' "$QD_DIR")"
+    assert_contains "$(cat start.txt)" "The manual: $docs"
     # not the full card
     assert_eq "$(grep -c '^Exit status' start.txt)" "0"
     # the same card three ways, each exit 0

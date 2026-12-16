@@ -57,6 +57,7 @@ Looking at what you have
 
 Everything else: qd --help    One command: qd help VERB    Ideas: qd hints
 A first day with these, a question a step: docs/getting-started.md
+The manual: https://github.com/MartinGallagher-code/quarterdeck/tree/main/docs
 ```
 
 The five under `qd demo` answer a newcomer's first questions, and this
