@@ -5,6 +5,14 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.61.4 — 2026-12-17
+
+### Docs
+
+- CLAUDE.md no longer links the owner's ticket board, which is private
+  (ST-049). It says instead never to link the board, or any `claude.ai`
+  page, from this repository or anything public made from it.
+
 ## 0.61.3 — 2026-12-16
 
 ### CI
