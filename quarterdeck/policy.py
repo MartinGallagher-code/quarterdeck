@@ -153,12 +153,13 @@ def check(policy, command, verb="run", nhosts=0, pushing=False, sudo=False,
         return
     if " ".join(command.split()) in policy.overrides:
         return      # confirmed once already: a campaign's next part
-    where = ("the allow-list %s" % policy.allow_file) if policy.allow_file \
-        else "no allow-list"
+    where = "the allow-list %s" % policy.allow_file
     if policy.read_only:
-        refuse(verb, command, "read-only: %r is not on %s, and read-only "
-               "allows only the probes qd ships and allow-listed commands"
-               % (command, where))
+        refuse(verb, command, "read-only: %r %s, and read-only allows only "
+               "the probes qd ships and allow-listed commands"
+               % (command, "is not on " + where if policy.allow_file else
+                  "is not allow-listed (no --allow or QD_ALLOW names a "
+                  "list)"))
     if not policy.confirm:
         refuse(verb, command, "%r is not on %s.\n  To run it anyway, add "
                "--confirm and type %s at the prompt." % (

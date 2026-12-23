@@ -415,6 +415,92 @@ t_start_card_names_only_verbs_that_parse() {
     assert_eq "$OUT" "no qd command on the card"
 }
 
+# QD-105: a QD_ number that is not one was a traceback from every verb,
+# --help included, since the parser is built from them.  Every verb the
+# parser registers, and every variable common.py lists.
+t_a_bad_number_is_one_line_and_help_still_works() {
+    # as a shell sees it
+    set +e
+    QD_JOBS=z "$QD_DIR/qd" log > out 2> err
+    rc=$?
+    set -e
+    assert_status "$rc" 2
+    assert_eq "$(cat err)" "qd: QD_JOBS='z' is not a whole number"
+    QD_JOBS=z "$QD_DIR/qd" log --help > out 2> err || fail "qd log --help failed"
+    assert_eq "$(cat err)" ""
+    "$PY" - "$QD_DIR" <<'EOF'
+import io, os, re, sys
+sys.path.insert(0, sys.argv[1])
+from quarterdeck import cli, common
+
+def run(argv, env):
+    """(status, stdout, stderr) of qd ARGV with QD_ variables env"""
+    for k in [k for k in os.environ if k.startswith("QD_")]:
+        del os.environ[k]
+    os.environ.update(env)
+    keep, sys.stdout, sys.stderr = (sys.stdout, sys.stderr), io.StringIO(), \
+        io.StringIO()
+    try:
+        rc = cli.main(argv)
+        return rc, sys.stdout.getvalue(), sys.stderr.getvalue()
+    finally:
+        sys.stdout, sys.stderr = keep
+
+bad = [("QD_" + n, "z", "a whole number") for n in common.WHOLE_VARS] + [
+    ("QD_JOBS", "1.5", "a whole number"), ("QD_TIMEOUT", "nan", "a number"),
+    ("QD_TIMEOUT", "inf", "a number")] + [
+    ("QD_" + n, "z", "a number") for n in common.DECIMAL_VARS]
+for name, value, what in bad:
+    got = run(["log"], {name: value})
+    assert got == (2, "", "qd: %s=%r is not %s\n" % (name, value, what)), got
+
+# every verb: its --help whatever they hold, and one line without it
+every = dict((n, "z") for n, _, _ in bad)
+sub = cli.build_parser()[1]
+seen = []
+for verb in sorted(sub.choices):
+    if verb == "help":
+        continue
+    rc, out, err = run([verb, "--help"], every)
+    assert (rc, err) == (0, "") and "usage: qd" in out, (verb, rc, err)
+    args = [verb]
+    for a in sub.choices[verb]._actions:    # what it cannot do without
+        if not a.option_strings and a.nargs not in ("?", "*", "...", "A..."):
+            args.append(sorted(a.choices)[0] if a.choices else "1")
+        elif a.option_strings and a.required:
+            args += [a.option_strings[0], "1"]
+    if verb == "start":
+        continue        # the start card, checked below
+    rc, out, err = run(args, every)
+    assert (rc, out, err) == (
+        2, "", "qd: QD_JOBS='z' is not a whole number\n"), (args, rc, err)
+    seen.append(verb)
+assert len(seen) > 30, seen
+for argv in ([], ["--help"], ["--version"], ["help"], ["help", "log"]):
+    rc, out, err = run(argv, every)
+    assert rc == 0 and out and not err, (argv, rc, err)
+# unset and empty are the default, and a good one is taken
+for name in every:
+    os.environ.pop(name, None)
+assert common.env_int("JOBS", 32) == 32
+os.environ["QD_JOBS"] = ""
+common.check_numbers()
+os.environ["QD_JOBS"] = "7"
+common.check_numbers()
+assert common.env_int("JOBS", 32) == 7
+# every one the code reads is in the lists: anything else is a KeyError
+src = os.path.join(sys.argv[1], "quarterdeck")
+read = set()
+for f in os.listdir(src):
+    if f.endswith(".py"):
+        with io.open(os.path.join(src, f), encoding="utf-8") as fh:
+            read |= set(re.findall(r'env_(?:int|float)\("(\w+)"', fh.read()))
+assert read == set(common.WHOLE_VARS + common.DECIMAL_VARS), read
+EOF
+}
+
+run_test "a bad QD_ number is one line; --help still works" \
+    t_a_bad_number_is_one_line_and_help_still_works
 run_test "bare qd prints the start card"               t_bare_qd_prints_the_start_card
 run_test "qd --help and -h keep the full card"         t_help_flag_keeps_the_full_card
 run_test "the start card names only verbs that parse"  t_start_card_names_only_verbs_that_parse

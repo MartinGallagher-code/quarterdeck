@@ -1329,11 +1329,11 @@ FIO_SCREEN = {
         # and the file's laying out: past qd's 60 s default --timeout
         "qd_timeout": 180,
         "qd_note": "fixed_factors.filename is the file fio writes: a file "
-                   "on the drive under test, named before the first run "
-                   "(qd doe init fio --set filename=/mnt/nvme1/qd-fio.dat "
-                   "names it). A /dev path writes the raw device and "
-                   "destroys what is on it: qd doe run refuses it without "
-                   "--yes.",
+                   "on the drive under test (qd doe init fio --set "
+                   "filename=/mnt/nvme1/qd-fio.dat names it); qd doe run "
+                   "refuses to start until it is named. A /dev path writes "
+                   "the raw device and destroys what is on it: qd doe run "
+                   "refuses it without --yes.",
     },
     "factors": [
         {"name": "bs", "label": "block size",
@@ -1387,7 +1387,7 @@ FIO_SCREEN = {
                         "a screen cannot separate from the main effects."},
     ],
     "fixed_factors": {
-        "filename": "/mnt/DRIVE/qd-fio.dat",
+        "filename": "<a file on the drive under test>",
         "size": "8G",
         "runtime": "60",
         "ramp_time": "10",

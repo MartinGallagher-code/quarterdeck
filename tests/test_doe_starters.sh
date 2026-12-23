@@ -474,10 +474,18 @@ t_a_value_only_you_know_is_refused_until_given() {
     assert_status "$QD_RC" 2
     assert_contains "$(cat err)" "iface is not given yet (iface is <the NIC under test, as ip link names it>): edit fixed_factors in mine/nic.json"
     assert_eq "$(cat "$TEST_TMPDIR/ethtool.log" "$TEST_TMPDIR/iperf3.log")" ""
-    qd doe init fio-latency > /dev/null
-    qdf_rc doe run fio-latency-screen.json -S a 2> err
-    assert_status "$QD_RC" 2
-    assert_contains "$(cat err)" "filename is not given yet"
+    # fio's starters: the file fio writes (QD-106: fio's own wrote a
+    # made-up path, and ran it)
+    for k in fio fio-latency; do
+        qd doe init "$k" > out
+        assert_contains "$(cat out)" "filename is still to give"
+        for action in run check; do
+            qdf_rc doe "$action" "$k-screen.json" -S a 2> err
+            assert_status "$QD_RC" 2
+            assert_contains "$(cat err)" "filename is not given yet (filename is <a file on the drive under test>): qd doe init $k --set filename=VALUE --force"
+        done
+    done
+    assert_eq "$(cat "$FAKE_BIN/fio-log" 2> /dev/null)" ""
 }
 
 t_check_names_a_tool_the_design_needs() {

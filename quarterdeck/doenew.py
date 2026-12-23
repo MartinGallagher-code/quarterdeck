@@ -8,7 +8,7 @@ flags first.  `qd doe new` asks for them instead, one question at a time,
 as `qd setup` does:
 
   1. what to measure: a starting experiment (qd doe init --list), a saved
-     probe (qd probe save), or a command with {name} where each setting
+     probe (qd probe add), or a command with {name} where each setting
      goes;
   2. what to vary: each {name}'s range (or the value to hold it at), each
      with a suggested default, and any of the host's sysctls;
@@ -207,7 +207,7 @@ def ask_measure(doemod, probemod):
         choices.append(("starter", k, None))
         out("    %2d  %-12s %s" % (len(choices), k, what))
     if saved:
-        out("  One of your saved probes (qd probe save):")
+        out("  One of your saved probes (qd probe add):")
         for k, d in saved:
             choices.append(("probe", k, d["command"]))
             out("    %2d  %-12s %s" % (len(choices), k, d["command"]))
