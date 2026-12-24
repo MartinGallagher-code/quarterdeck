@@ -126,6 +126,7 @@ t_read_only_refuses_push_sudo_and_unlisted() {
     # with no list at all, read-only runs nothing but probes
     qdf_rc run -s hosts.txt -q --read-only -- cat kernel > out 2>&1
     assert_status "$QD_RC" 2
+    assert_contains "$(cat out)" "'cat kernel' is not allow-listed (no --allow or QD_ALLOW names a list)"
     no_runs
     # an allow-listed command runs, and the run says it was read-only
     qdf_rc run -s hosts.txt -q --read-only --allow allow.txt -- cat kernel > out 2>&1

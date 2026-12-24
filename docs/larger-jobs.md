@@ -240,7 +240,7 @@ qd doe analyze iperf -c mbps                # doe's main effects, interactions, 
 qd doe analyze iperf -c mbps --optimize     # and its recommended settings
 qd doe analyze iperf -c mbps --report       # and keep doe's plots and HTML report
 qd doe init net --from 'iperf3 -c peer -J -P {streams}' --vary streams=1..16   # any command: a pilot, then a config
-qd doe init fio                             # a starting config: a screen of fio's settings
+qd doe init fio --set filename=/mnt/nvme1/qd-fio.dat   # a starting config: a screen of fio's settings
 qd doe next fio-screen -c read_iops         # a CCD/Box-Behnken follow-up on its big factors
 qd doe run fio-screen-read-iops-ccd.json --like fio-screen   # where the screen ran
 qd doe surface fio-screen-read-iops-ccd      # doe's response surface: where the best is
@@ -898,7 +898,9 @@ qd doe analyze fio-screen                    # what moves each response
 
 `--set NAME=VALUE` holds a fixed factor at a value of your own in the
 file `qd doe init` writes: `filename`, the file fio writes on the drive
-under test, and `size=4G` for a drive with less room. It refuses a
+under test, and `size=4G` for a drive with less room. Without a
+`filename`, the config is written with a `<...>` in its place, and `qd doe
+run` and `check` refuse to start until it is given. `--set` refuses a
 factor the design varies, and a name it does not hold. Leave out `-s
 host.txt` to run on the machine qd runs on (`--via local`, no ssh).
 

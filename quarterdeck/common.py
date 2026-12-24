@@ -95,24 +95,59 @@ def env(name, default=None):
     return default if v is None or v == "" else v
 
 
-def env_int(name, default):
+# Every QD_ variable that is a number: check_numbers() refuses a bad one
+# before a verb starts, so one read late (filing's, once the hosts have
+# answered) cannot lose what came back.  env_int and env_float take only
+# names listed here (QD-105).
+WHOLE_VARS = ("JOBS", "MAX_OUTPUT", "RETRIES", "WEB_PORT", "FILE_JOBS",
+              "FILE_CHUNK", "REMOTE_TIMEOUT", "REMOTE_REFRESH")
+DECIMAL_VARS = ("TIMEOUT", "RETRY_DELAY", "Z", "DRIFT", "ALPHA",
+                "MIN_DRIFT", "CHANGE_P", "MIN_CHANGE")
+
+
+def _finite(text):
+    """float(text), and no nan or inf: as a timeout, either is a crash."""
+    v = float(text)
+    if v != v or abs(v) == float("inf"):
+        raise ValueError(text)
+    return v
+
+
+def check_numbers():
+    """Refuse a QD_ variable that should be a number and is not."""
+    for names, kind, what in ((WHOLE_VARS, int, "a whole number"),
+                              (DECIMAL_VARS, _finite, "a number")):
+        for name in names:
+            v = env(name)
+            if v is None:
+                continue
+            try:
+                kind(v)
+            except ValueError:
+                die("QD_%s=%r is not %s" % (name, v, what))
+
+
+def _env_number(name, default, names, kind):
+    """The variable as a number.  A bad one reads as the default here: the
+    parser is built from these, --help's too, before there is a verb to
+    refuse, and main() calls check_numbers() before it runs one."""
+    if name not in names:
+        raise KeyError("QD_%s is not in common.py's list of numbers" % name)
     v = env(name)
     if v is None:
         return default
     try:
-        return int(v)
+        return kind(v)
     except ValueError:
-        die("QD_%s=%r is not a whole number" % (name, v))
+        return default
+
+
+def env_int(name, default):
+    return _env_number(name, default, WHOLE_VARS, int)
 
 
 def env_float(name, default):
-    v = env(name)
-    if v is None:
-        return default
-    try:
-        return float(v)
-    except ValueError:
-        die("QD_%s=%r is not a number" % (name, v))
+    return _env_number(name, default, DECIMAL_VARS, _finite)
 
 
 def ascii_only():

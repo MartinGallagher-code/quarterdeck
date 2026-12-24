@@ -67,8 +67,8 @@ import tempfile
 import time
 
 from . import VERSION
-from .common import (PROG, VERSION_TEXT, QdError, _stdio_safe, die, env,
-                     env_float, env_int, plural, warn, write_text)
+from .common import (PROG, VERSION_TEXT, QdError, _stdio_safe, check_numbers,
+                     die, env, env_float, env_int, plural, warn, write_text)
 from . import diff as diffmod
 from . import drives as drivesmod
 from . import filing, fleet, hosts as hostmod, importers, launch, query
@@ -8782,8 +8782,8 @@ HINTS = [
      "qd doe init NAME --from CMD --vary sysctl:KEY=LOW..HIGH; "
      "qd doe run NAME.json -s hosts.txt --sudo"),
     ("Larger jobs", "Which of fio's settings matter on this drive?",
-     "qd doe init fio; qd doe run fio-screen.json -s hosts.txt; "
-     "qd doe analyze fio-screen"),
+     "qd doe init fio --set filename=FILE; "
+     "qd doe run fio-screen.json -s hosts.txt; qd doe analyze fio-screen"),
     ("Larger jobs", "A ready-made experiment on TCP, a NIC, the CPU, memory",
      "qd doe init --list; qd doe init tcp --set peer=HOST; "
      "qd doe run tcp-screen.json -s hosts.txt --sudo"),
@@ -8903,7 +8903,7 @@ def add_query(p, sort=True):
                        "last")
     p.add_argument("--as", dest="as_", metavar="FORMAT",
                    help="read a file as this format rather than detecting it "
-                   "(results, csv, json, grid, lines)")
+                   "(results, csv, json, grid, table, lines)")
 
 
 def add_format(p, default_hint="text", help_=None):
@@ -9280,8 +9280,9 @@ def build_parser():
     sp.add_argument("--by", action="append", metavar="COL",
                     help="one row per value of COL (repeatable, or a,b)")
     sp.add_argument("--agg", metavar="LIST",
-                    help="with --by: mean,median,min,max,sum,stdev,p05,p95,"
-                    "p99,range,count,distinct,first,last,top,worst,auto")
+                    help="with --by: mean,median,min,max,sum,stdev,p05,p25,"
+                    "p75,p95,p99,range,count,distinct,first,last,top,worst,"
+                    "auto")
     sp.add_argument("--peers", metavar="NAME",
                     help="one row per peer group of NAME (qd peers ls), "
                     "before any --by")
@@ -10182,6 +10183,7 @@ def main(argv=None):
     if getattr(args, "count", "x") is None:
         args.count = 0 if args.every else 1
     try:
+        check_numbers()     # past --help and --version, which always work
         return args.fn(args) or 0
     except QdError as exc:
         warn(str(exc))

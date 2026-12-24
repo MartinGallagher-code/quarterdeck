@@ -294,7 +294,7 @@ t_refusals() {
     assert_contains "$(flat err)" "h2 names no drives: every host needs drives=FILE[,FILE...]"
     # drives named and no {drive} to put them in: said, and each host
     # runs it once, as before drives
-    qd doe init fio > /dev/null
+    qd doe init fio --set filename=/srv/scratch/qd-fio.dat > /dev/null
     qdf_rc doe run fio-screen.json -s hosts.txt -q > out 2> err
     assert_status "$QD_RC" 0
     assert_contains "$(flat err)" "h1, h2 name drives (drives=), but the command has no {drive}: each host runs it once"

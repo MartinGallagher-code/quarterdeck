@@ -44,7 +44,7 @@ t_init_writes_the_screen() {
     assert_file_exists fio-screen.json
     assert_contains "$(cat out)" "wrote fio-screen.json: plackett-burman, 7 factors, each setting run twice (block_count 2)"
     assert_contains "$(cat out)" "iodepth    1 / 32"
-    assert_contains "$(cat out)" "filename   /mnt/DRIVE/qd-fio.dat  held fixed"
+    assert_contains "$(cat out)" "to give: --set filename=VALUE"
     assert_contains "$(cat out)" "qd doe run fio-screen.json -s hosts.txt"
     # every factor carries its reason; every response the column it is read from
     "$PY" - <<'EOF'

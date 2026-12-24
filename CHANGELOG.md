@@ -5,6 +5,31 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.61.5 — 2026-12-23
+
+### Fixed
+
+- A `QD_` variable that should be a number and is not (`QD_JOBS=z`,
+  `QD_TIMEOUT=soon`) is refused in one line, exit 2, by every command
+  (QD-105); each ended in a Python traceback, `qd show --help` and bare `qd`
+  too. `--help`, `--version`, `qd help` and the start card now work
+  whatever the variables hold. The ones read only late (`QD_FILE_JOBS`,
+  `QD_FILE_CHUNK`, `QD_REMOTE_TIMEOUT`, `QD_REMOTE_REFRESH`) are refused
+  before the command starts as well: a bad `QD_FILE_JOBS` used to stop a
+  run at its filing, once the hosts had answered.
+  `nan` and `inf` are refused too: as `QD_TIMEOUT` they were a traceback.
+- `qd doe init fio` leaves the file fio writes to be given, as
+  `fio-latency` does, and `qd doe run` and `check` refuse to start until
+  it is (QD-106). It wrote the made-up path `/mnt/DRIVE/qd-fio.dat`, which
+  was run as it stood. A config already written is not changed.
+- `--read-only` with no allow-list refuses a command as "is not
+  allow-listed (no --allow or QD_ALLOW names a list)", not "is not on no
+  allow-list".
+- `qd doe new` names `qd probe add`, which saves a probe, not `qd probe
+  save`, which there is not.
+- `--as`'s help lists `table`, and `qd stats --agg`'s lists `p25` and
+  `p75`.
+
 ## 0.61.4 — 2026-12-17
 
 ### Docs
