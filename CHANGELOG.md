@@ -5,6 +5,16 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 # Changelog
 
+## 0.61.6 — 2026-12-30
+
+### Fixed
+
+- `qd start`, `qd hints` and `qd completion` work whatever the `QD_`
+  variables hold, as bare `qd` and `qd help` do (QD-107). They only print,
+  and use none of the numbers, but a bad `QD_JOBS` had them refused.
+- `docs/scale.md` says that memory reaches 64 MB at 5,000 hosts, as its
+  table does, not that it stays near 25 MB whatever the size of the fleet.
+
 ## 0.61.5 — 2026-12-23
 
 ### Fixed

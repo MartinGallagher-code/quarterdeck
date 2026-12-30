@@ -10183,7 +10183,10 @@ def main(argv=None):
     if getattr(args, "count", "x") is None:
         args.count = 0 if args.every else 1
     try:
-        check_numbers()     # past --help and --version, which always work
+        # past --help and --version, which always work, as do the verbs that
+        # only print what is written here (QD-107)
+        if args.fn not in (cmd_start, cmd_hints, cmd_completion):
+            check_numbers()
         return args.fn(args) or 0
     except QdError as exc:
         warn(str(exc))
