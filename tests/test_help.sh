@@ -469,14 +469,16 @@ for verb in sorted(sub.choices):
             args.append(sorted(a.choices)[0] if a.choices else "1")
         elif a.option_strings and a.required:
             args += [a.option_strings[0], "1"]
-    if verb == "start":
-        continue        # the start card, checked below
     rc, out, err = run(args, every)
+    if verb in ("start", "hints", "completion"):    # they only print (QD-107)
+        assert (rc, err) == (0, "") and out == run(args, {})[1], (args, rc, err)
+        continue
     assert (rc, out, err) == (
         2, "", "qd: QD_JOBS='z' is not a whole number\n"), (args, rc, err)
     seen.append(verb)
 assert len(seen) > 30, seen
-for argv in ([], ["--help"], ["--version"], ["help"], ["help", "log"]):
+for argv in ([], ["--help"], ["--version"], ["help"], ["help", "log"],
+             ["help", "basics"], ["start"], ["completion", "zsh"]):
     rc, out, err = run(argv, every)
     assert rc == 0 and out and not err, (argv, rc, err)
 # unset and empty are the default, and a good one is taken

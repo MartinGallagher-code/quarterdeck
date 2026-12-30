@@ -648,8 +648,9 @@ sshd, a push run on one host went from five logins to one
 | | `QD_FILE_CHUNK` | 200 inputs per `provost batch`, each a commit, so its lock is never held for a whole big fleet |
 
 A variable that should be a number and is not (`QD_JOBS=many`) is refused
-by name, exit 2, by every command, before it does anything; `--help` and
-`--version` work whatever the variables hold.
+by name, exit 2, by every command that runs, reads or files anything,
+before it does so. `--help`, `--version`, `qd help`, `qd start`, `qd hints`
+and `qd completion` only print, and work whatever the variables hold.
 
 Exit status is 0 when every host answered, 1 when one didn't (or
 `--max-fail` stopped the run), and 2 for a usage error.

@@ -43,9 +43,9 @@ running.
 ## What it shows
 
 1. **The fan-out is not what limits qd.** A thousand hosts take about
-   3 s at 32 at a time with this command. Memory stays near 25 MB, and
-   threads stay at `--jobs` + 1, whatever the size of the fleet. Nothing
-   grows with N except the list of answers.
+   3 s at 32 at a time with this command. Threads stay at
+   `--jobs` + 1, whatever the size of the fleet. Memory grows only with the
+   list of answers: about 25 MB up to 1,000 hosts, and 64 MB at 5,000.
 2. **Filing is where the time goes: about 0.16 to 0.18 s per answer.**
    At 5,000 hosts the fan-out took 11 s and filing 881 s, about 15
    minutes, at 0.18 s an answer, so the rate holds at that size. That is
